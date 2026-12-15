@@ -6,7 +6,6 @@ from email.mime.multipart import MIMEMultipart
 from datetime import datetime, timezone, timedelta
 import feedparser
 import gspread
-from google.oauth2.service_account import Credentials
 from google import genai
 from google.genai import types
 
@@ -77,7 +76,7 @@ SYSTEM_PROMPT = """
 🔍 موقف الجهات المعنية: [الرد أو الوضع الحالي]
 🔺️ الأثر أو الأهمية للإمارات 🇦🇪: [التداعيات]
 ■ الإجراء الجاري: [ما تم وما يجري استكماله]
-المطلوب من معاليكم: [للعلم / التوجيه / الاعتماد] بشأن [المسألة]
+المطلوب من معالي الوزير: [للعلم / التوجيه / الاعتماد] بشأن [المسألة]
 🔗 المصدر أو المرجع: [الجهة أو الرابط]
 
 6. للمتابعة:
@@ -98,12 +97,7 @@ SYSTEM_PROMPT = """
 
 def connect_google_sheets():
     creds_json = json.loads(os.environ["GOOGLE_SHEETS_CREDENTIALS"])
-    scopes = [
-        "https://googleapis.com",
-        "https://googleapis.com"
-    ]
-    creds = Credentials.from_service_account_info(creds_json, scopes=scopes)
-    client = gspread.authorize(creds)
+    client = gspread.service_account_from_dict(creds_json)
     spreadsheet = client.open_by_key(os.environ["SPREADSHEET_ID_SOUTH"])
     
     # الورقة الأولى للأرشيف ومنع التكرار
