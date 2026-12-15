@@ -17,20 +17,17 @@ CURRENT_HOUR = NOW_UAE.hour
 # الساعات المحددة لإرسال الأخبار العادية والمتوسطة (كل 4 ساعات بدءاً من 7 صباحاً)
 ROUTINE_HOURS = [7, 11, 15, 19, 23]
 
-# روابط خلاصات RSS الكاملة
+# خلاصات Google News RSS المباشرة للدول التسع (تعمل 24/7 ولا تُحظر من السيرفرات)
 RSS_FEEDS = [
-    "https://allafrica.com",
-    "https://dailymaverick.co.za",
-    "https://clubofmozambique.com",
-    "https://newzimbabwe.com",
-    "https://lusakatimes.com",
-    "https://namibian.com.na"
+    "https://google.com",
+    "https://google.com",
+    "https://google.com"
 ]
 
 TARGET_KEYWORDS = [
     "zimbabwe", "zambia", "south africa", "botswana", "eswatini", 
     "swaziland", "mozambique", "mauritius", "namibia", "lesotho",
-    "sadc", "harare", "lusaka", "pretoria", "gaborone", "maputo", "windhoek"
+    "sadc", "harare", "lusaka", "pretoria", "gaborone", "maputo", "windhoek", "mbabane", "port louis", "maseru"
 ]
 
 SYSTEM_PROMPT = """
@@ -77,7 +74,7 @@ SYSTEM_PROMPT = """
 🔍 موقف الجهات المعنية: [الرد أو الوضع الحالي]
 🔺️ الأثر أو الأهمية للإمارات 🇦🇪: [التداعيات]
 ■ الإجراء الجاري: [ما تم وما يجري استكماله]
-المطلوب من معالي الوزير: [للعلم / التوجيه / الاعتماد] بشأن [المسألة]
+المطلوب من معاليكم: [للعلم / التوجيه / الاعتماد] بشأن [المسألة]
 🔗 المصدر أو المرجع: [الجهة أو الرابط]
 
 6. للمتابعة:
@@ -123,13 +120,14 @@ def fetch_new_articles(archive_sheet):
             link = entry.get("link", "")
             title = entry.get("title", "")
             summary = entry.get("summary", "")
+            source_name = entry.get("source", {}).get("title", "Google News")
             
             if not link or link in existing_links:
                 continue
             
             content_lower = (title + " " + summary).lower()
             if any(kw in content_lower for kw in TARGET_KEYWORDS):
-                new_articles.append(f"Title: {title}\nSummary: {summary}\nLink: {link}\nSource: {feed.feed.get('title', 'News Source')}")
+                new_articles.append(f"Title: {title}\nSummary: {summary}\nLink: {link}\nSource: {source_name}")
                 existing_links.add(link)
                 rows_to_add.append([link, title, now_str])
 
@@ -179,8 +177,8 @@ def send_email(subject, news_list):
     """
     msg.attach(MIMEText(html_content, "html", "utf-8"))
 
-    # تصحيح عنوان خادم البريد إلى https://gmail.com
-    with smtplib.SMTP_SSL("https://gmail.com", 465) as server:
+    smtp_host = "https://gmail.com"
+    with smtplib.SMTP_SSL(smtp_host, 465) as server:
         server.login(sender, password)
         server.sendmail(sender, receiver, msg.as_string())
 
