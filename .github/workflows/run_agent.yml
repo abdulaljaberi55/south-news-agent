@@ -4,7 +4,7 @@ on:
   schedule:
     # يعمل كل ساعة من 7 صباحاً حتى 11 مساءً بتوقيت الإمارات (03:00 إلى 19:00 UTC)
     - cron: '0 3-19 * * *'
-  workflow_dispatch: # للتشغيل اليدوي الفوري عند التجربة
+  workflow_dispatch:
 
 jobs:
   run-briefing:
@@ -23,9 +23,9 @@ jobs:
 
       - name: Run Intelligence Agent
         env:
-          GEMINI_API_KEY: ${{ secrets.GEMINI_API_KEY }}
+          UAE_NEWS_AGEN: ${{ secrets.UAE_NEWS_AGEN }}
           GOOGLE_SHEETS_CREDENTIALS: ${{ secrets.GOOGLE_SHEETS_CREDENTIALS }}
-          SPREADSHEET_ID: ${{ secrets.SPREADSHEET_ID }}
+          SPREADSHEET_ID_SOUTH: ${{ secrets.SPREADSHEET_ID_SOUTH }}
           EMAIL_SENDER: ${{ secrets.EMAIL_SENDER }}
           EMAIL_APP_PASSWORD: ${{ secrets.EMAIL_APP_PASSWORD }}
         run: python agent.py
