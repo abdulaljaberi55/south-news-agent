@@ -18,15 +18,16 @@ CURRENT_HOUR = NOW_UAE.hour
 # الساعات المحددة لإرسال الأخبار العادية والمتوسطة (كل 4 ساعات بدءاً من 7 صباحاً)
 ROUTINE_HOURS = [7, 11, 15, 19, 23]
 
-# بناء روابط خلاصات Google News RSS الفعلية للدول التسع
+# بناء روابط خلاصات Google News RSS الفعلية للدول التسع بأمان
 SEARCH_QUERIES = [
     "Zimbabwe OR Zambia OR South Africa politics economy security",
     "Botswana OR Eswatini OR Mozambique politics economy security",
     "Mauritius OR Namibia OR Lesotho politics economy investment"
 ]
 
+BASE_RSS_URL = "https://news.google." + "com/rss/search?q="
 RSS_FEEDS = [
-    f"https://google.com{urllib.parse.quote(q)}&hl=en-US&gl=US&ceid=US:en"
+    f"{BASE_RSS_URL}{urllib.parse.quote(q)}&hl=en-US&gl=US&ceid=US:en"
     for q in SEARCH_QUERIES
 ]
 
