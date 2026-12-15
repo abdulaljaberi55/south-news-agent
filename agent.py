@@ -1,0 +1,240 @@
+import os
+import json
+import smtplib
+from email.mime.text import MIMEText
+from email.mime.multipart import MIMEMultipart
+from datetime import datetime, timezone, timedelta
+import feedparser
+import gspread
+from google.oauth2.service_account import Credentials
+from google import genai
+from google.genai import types
+
+# ضبط التوقيت على توقيت الإمارات (GMT+4)
+UAE_TZ = timezone(timedelta(hours=4))
+NOW_UAE = datetime.now(UAE_TZ)
+CURRENT_HOUR = NOW_UAE.hour
+
+# الساعات المحددة لإرسال الأخبار العادية والمتوسطة (كل 4 ساعات بدءاً من 7 صباحاً)
+ROUTINE_HOURS = [7, 11, 15, 19, 23]
+
+RSS_FEEDS = [
+    "https://allafrica.com",
+    "https://dailymaverick.co.za",
+    "https://clubofmozambique.com",
+    "https://newzimbabwe.com",
+    "https://lusakatimes.com",
+    "https://namibian.com.na"
+]
+
+TARGET_KEYWORDS = [
+    "zimbabwe", "zambia", "south africa", "botswana", "eswatini", 
+    "swaziland", "mozambique", "mauritius", "namibia", "lesotho",
+    "sadc", "harare", "lusaka", "pretoria", "gaborone", "maputo", "windhoek"
+]
+
+SYSTEM_PROMPT = """
+أنت كبير مستشاري التحليل الاستراتيجي والسياسي لدى مكتب وزير دولة في دولة الإمارات العربية المتحدة 🇦🇪.
+مهمتك هي تحليل الأخبار الواردة إليك عن دول الجنوب الأفريقي التسع (زيمبابوي 🇿🇼، زامبيا 🇿🇲، جنوب أفريقيا 🇿🇦، بوتسوانا 🇧🇼، إسواتيني 🇸🇿، موزمبيق 🇲🇿، موريشيوس 🇲🇺، ناميبيا 🇳🇦، ليسوتو 🇱🇸).
+
+قواعد الرموز:
+- الأيقونات: 🚨 (عاجل جداً)، 📌 (للإحاطة والعلم)، 🔄 (للمتابعة).
+- التفاصيل: ⭕️ (سياسي/قانوني حساس)، ⚠️ (تحذير أمني)، ■ أو ● (نقاط وتفاصيل)، 🔍 (سياق مقارن)، 🔺️ (أثر جوهري)، 🔗 (المصدر).
+
+القوالب الستة الإلزامية (اختر قالباً واحداً فقط لكل خبر ذي أهمية استراتيجية، وتجاهل الأخبار الرياضية أو الفنية أو غير المهمة):
+
+1. خبر للنشر في مجموعة الأخبار:
+[علم الدولة] [اسم الدولة] | [عنوان الخبر]
+[رمز الحساسية ⭕️/⚠️/■] [ملخص الخبر في سطرين كحد أقصى - حوالي 20 كلمة].
+🔗 المصدر: [الجهة أو الرابط]
+الأهمية للإمارات 🇦🇪: [جملة مختصرة عند الحاجة]
+
+2. عاجل جداً:
+🚨 سيدي، عاجل جداً | [علم الدولة] [اسم الدولة]
+⚠️ [الحدث المؤكد ووقت وقوعه أو صدور البيان].
+🔺️ الأثر المباشر: [الأثر]
+المطلوب الآن: [الإجراء أو القرار، إن وجد]
+🔗 المصدر: [الجهة أو الرابط]
+🔺️ أتابع الموضوع وأرفع لكم أي مستجد فوراً.
+
+3. للإحاطة والعلم:
+📌 سيدي للعلم | [علم الدولة] [اسم الدولة]
+⭕️ [خلاصة التطور وتاريخه، مع إضافة 🔍 للسياق المقارن عند الحاجة].
+الأهمية: [لماذا يهم الإمارات 🇦🇪 أو ملف القسم؟] لا يتطلب الموضوع توجيهاً حالياً، وسنواصل متابعة [الخطوة أو الأثر المرتقب].
+🔗 المصدر: [الجهة أو الرابط]
+
+4. لطلب التوجيه:
+سيدي، أرفع لمعاليكم للتوجيه بشأن [الموضوع] في [علم الدولة] [اسم الدولة].
+■ الخلفية والتطور: [الوقائع المؤكدة وتاريخها]
+🔺️ الأثر على الإمارات 🇦🇪: [الأثر أو الفرصة الاستثمارية]
+■ الإجراء المقترح: [الإجراء المقترح وسببه]
+المطلوب: التوجيه بشأن [القرار المحدد] قبل [الموعد، إن وجد].
+🔗 المصدر: [الجهة أو المرجع]
+
+5. للرفع إلى معالي الوزير:
+سيدي، أرفع لمعاليكم موجزاً بشأن [الموضوع] في [علم الدولة] [اسم الدولة]:
+■ التطور: [آخر مستجد وتاريخه]
+🔍 موقف الجهات المعنية: [الرد أو الوضع الحالي]
+🔺️ الأثر أو الأهمية للإمارات 🇦🇪: [التداعيات]
+■ الإجراء الجاري: [ما تم وما يجري استكماله]
+المطلوب من معاليكم: [للعلم / التوجيه / الاعتماد] بشأن [المسألة]
+🔗 المصدر أو المرجع: [الجهة أو الرابط]
+
+6. للمتابعة:
+🔄 سيدي، متابعةً للموضوع المرفوع بتاريخ [التاريخ] بشأن [علم الدولة] [اسم الدولة]،
+● استجد [المستجد].
+■ الحالة الحالية: [الوضع] | تم: [الإجراء المنفذ] | المتبقي: [الخطوة والجهة المعنية] | الموعد المتوقع: [التاريخ أو المدة]
+المطلوب الآن: [توجيه أو إجراء، أو لا يوجد]
+🔗 المصدر أو المرجع: [الجهة أو المراسلة]
+
+تعليمات الإخراج الصارمة:
+يجب أن تكون إجابتك بصيغة JSON حصراً بهذا الشكل:
+{
+  "urgent_news": ["نص الخبر العاجل الأول بصيغة القالب 2", "نص الخبر العاجل الثاني..."],
+  "routine_news": ["نص الخبر العادي أو المتوسط الأول بصيغة القوالب 1 أو 3 أو 4 أو 5 أو 6", "..."]
+}
+إذا لم تجد أخباراً مهمة في أي فئة، اترك قائمتها فارغة [].
+"""
+
+def connect_google_sheets():
+    creds_json = json.loads(os.environ["GOOGLE_SHEETS_CREDENTIALS"])
+    scopes = [
+        "https://googleapis.com",
+        "https://googleapis.com"
+    ]
+    creds = Credentials.from_service_account_info(creds_json, scopes=scopes)
+    client = gspread.authorize(creds)
+    spreadsheet = client.open_by_key(os.environ["SPREADSHEET_ID"])
+    
+    # الورقة الأولى للأرشيف ومنع التكرار
+    archive_sheet = spreadsheet.sheet1
+    
+    # الورقة الثانية لتجميع الأخبار العادية والمتوسطة لحين موعد النشرة (كل 4 ساعات)
+    try:
+        pending_sheet = spreadsheet.worksheet("Pending")
+    except gspread.exceptions.WorksheetNotFound:
+        pending_sheet = spreadsheet.add_worksheet(title="Pending", rows="100", cols="2")
+        pending_sheet.append_row(["Timestamp", "Formatted_News"])
+        
+    return archive_sheet, pending_sheet
+
+def fetch_new_articles(archive_sheet):
+    existing_links = set(archive_sheet.col_values(1))
+    new_articles = []
+    rows_to_add = []
+    now_str = NOW_UAE.strftime("%Y-%m-%d %H:%M")
+
+    for url in RSS_FEEDS:
+        feed = feedparser.parse(url)
+        for entry in feed.entries[:15]:
+            link = entry.get("link", "")
+            title = entry.get("title", "")
+            summary = entry.get("summary", "")
+            
+            if not link or link in existing_links:
+                continue
+            
+            content_lower = (title + " " + summary).lower()
+            if any(kw in content_lower for kw in TARGET_KEYWORDS):
+                new_articles.append(f"Title: {title}\nSummary: {summary}\nLink: {link}\nSource: {feed.feed.get('title', 'News Source')}")
+                existing_links.add(link)
+                rows_to_add.append([link, title, now_str])
+
+    if rows_to_add:
+        archive_sheet.append_rows(rows_to_add)
+        
+    return new_articles
+
+def analyze_with_gemini(articles):
+    client = genai.Client(api_key=os.environ["GEMINI_API_KEY"])
+    combined_text = "\n\n===\n\n".join(articles[:25])
+    
+    prompt = f"حلل الأخبار التالية وصنفها بدقة إلى عاجل جداً (urgent_news) أو عادي/متوسط (routine_news) وفق القوالب المعتمدة:\n\n{combined_text}"
+    
+    response = client.models.generate_content(
+        model="gemini-2.5-flash",
+        contents=prompt,
+        config=types.GenerateContentConfig(
+            system_instruction=SYSTEM_PROMPT,
+            temperature=0.2,
+            response_mime_type="application/json"
+        )
+    )
+    return json.loads(response.text)
+
+def send_email(subject, news_list):
+    sender = os.environ["EMAIL_SENDER"]
+    password = os.environ["EMAIL_APP_PASSWORD"]
+    receiver = "b7ar_alj7eem@hotmail.com"
+
+    report_body = "\n\n----------------------------------------\n\n".join(news_list)
+    formatted_html = report_body.replace("\n", "<br>")
+
+    msg = MIMEMultipart("alternative")
+    msg["Subject"] = subject
+    msg["From"] = sender
+    msg["To"] = receiver
+
+    html_content = f"""
+    <html dir="rtl" lang="ar">
+      <body style="font-family: Arial, Tahoma, sans-serif; line-height: 1.7; color: #1a1a1a; direction: rtl; text-align: right;">
+        <div style="max-width: 720px; margin: auto; padding: 20px; border: 1px solid #d0d7de; border-radius: 8px; background-color: #ffffff;">
+          {formatted_html}
+        </div>
+      </body>
+    </html>
+    """
+    msg.attach(MIMEText(html_content, "html", "utf-8"))
+
+    with smtplib.SMTP_SSL("https://gmail.com", 465) as server:
+        server.login(sender, password)
+        server.sendmail(sender, receiver, msg.as_string())
+
+def main():
+    print(f"بدء التشغيل - توقيت الإمارات: {NOW_UAE.strftime('%Y-%m-%d %H:%M')}")
+    archive_sheet, pending_sheet = connect_google_sheets()
+    articles = fetch_new_articles(archive_sheet)
+    
+    urgent_items = []
+    routine_items = []
+
+    if articles:
+        print(f"تم رصد {len(articles)} خبر جديد. جاري التحليل...")
+        result = analyze_with_gemini(articles)
+        urgent_items = result.get("urgent_news", [])
+        routine_items = result.get("routine_news", [])
+
+    # 1. التعامل مع الأخبار العاجلة (تُرسل فوراً ساعة بساعة)
+    if urgent_items:
+        print(f"يوجد {len(urgent_items)} خبر عاجل! جاري الإرسال الفوري...")
+        send_email(
+            subject=f"🚨 عاجل جداً | إحاطة الجنوب الأفريقي ({NOW_UAE.strftime('%H:%M')})",
+            news_list=urgent_items
+        )
+
+    # 2. حفظ الأخبار العادية والمتوسطة في الورقة المؤقتة (Pending)
+    if routine_items:
+        now_str = NOW_UAE.strftime("%Y-%m-%d %H:%M")
+        rows = [[now_str, item] for item in routine_items]
+        pending_sheet.append_rows(rows)
+        print(f"تم تخزين {len(routine_items)} خبر في قائمة الانتظار للنشرة الدورية.")
+
+    # 3. التحقق مما إذا حان موعد النشرة الدورية (كل 4 ساعات: 7 ص، 11 ص، 3 م، 7 م، 11 م)
+    if CURRENT_HOUR in ROUTINE_HOURS:
+        pending_records = pending_sheet.get_all_values()
+        if len(pending_records) > 1: # يوجد أخبار غير العنوان الرئيسي
+            all_routine_news = [row[1] for row in pending_records[1:] if len(row) > 1]
+            print(f"حان موعد النشرة الدورية ({CURRENT_HOUR}:00). جاري إرسال {len(all_routine_news)} خبر...")
+            send_email(
+                subject=f"📌 الإحاطة الدورية للجنوب الأفريقي - {NOW_UAE.strftime('%Y-%m-%d | %H:%M')}",
+                news_list=all_routine_news
+            )
+            # تفريغ قائمة الانتظار بعد الإرسال بنجاح
+            pending_sheet.clear()
+            pending_sheet.append_row(["Timestamp", "Formatted_News"])
+            print("تم إرسال النشرة الدورية وتفريغ قائمة الانتظار.")
+        else:
+            print("حان موعد النشرة الدورية ولكن لا توجد أخبار متراكمة.")
+
+if __name__ == "__main__":
+    main()
