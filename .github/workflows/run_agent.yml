@@ -4,7 +4,7 @@ on:
   schedule:
     # يعمل كل ساعة من 7 صباحاً حتى 11 مساءً بتوقيت الإمارات (03:00 إلى 19:00 UTC)
     - cron: '0 3-19 * * *'
-  workflow_dispatch:
+  workflow_dispatch: # للتشغيل اليدوي الفوري عند التجربة
 
 jobs:
   run-briefing:
@@ -19,7 +19,7 @@ jobs:
           python-version: '3.11'
 
       - name: Install dependencies
-        run: pip install -r requirements.txt
+        run: pip install google-genai feedparser gspread google-auth
 
       - name: Run Intelligence Agent
         env:
