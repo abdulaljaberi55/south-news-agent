@@ -124,7 +124,7 @@ def fetch_new_articles(archive_sheet):
 
     for url in RSS_FEEDS:
         feed = feedparser.parse(url)
-        for entry in feed.entries[:15]:
+        for entry in feed.entries[:10]:
             link = entry.get("link", "")
             title = entry.get("title", "")
             summary = entry.get("summary", "")
@@ -139,33 +139,37 @@ def fetch_new_articles(archive_sheet):
                 existing_links.add(link)
                 rows_to_add.append([link, title, now_str])
         
-    return new_articles, rows_to_add
+    return new_articles[:15], rows_to_add[:15]
 
 def analyze_with_gemini(articles):
     client = genai.Client(api_key=os.environ["UAE_NEWS_AGEN"].strip())
-    combined_text = "\n\n===\n\n".join(articles[:25])
+    combined_text = "\n\n===\n\n".join(articles)
     prompt = f"حلل الأخبار التالية وصنفها بدقة إلى عاجل جداً (urgent_news) أو عادي/متوسط (routine_news) وفق القوالب المعتمدة:\n\n{combined_text}"
     
-    models_to_try = ["gemini-3.5-flash-lite", "gemini-3.5-flash", "gemini-2.5-flash-lite"]
+    models_to_try = ["gemini-3.5-flash-lite", "gemini-3.5-flash"]
     
-    for model_name in models_to_try:
-        try:
-            print(f"جاري التحليل باستخدام نموذج: {model_name}...")
-            response = client.models.generate_content(
-                model=model_name,
-                contents=prompt,
-                config=types.GenerateContentConfig(
-                    system_instruction=SYSTEM_PROMPT,
-                    temperature=0.2,
-                    response_mime_type="application/json"
+    for attempt in range(2):
+        for model_name in models_to_try:
+            try:
+                print(f"المحاولة {attempt + 1}: جاري التحليل باستخدام نموذج {model_name}...")
+                response = client.models.generate_content(
+                    model=model_name,
+                    contents=prompt,
+                    config=types.GenerateContentConfig(
+                        system_instruction=SYSTEM_PROMPT,
+                        temperature=0.2,
+                        response_mime_type="application/json"
+                    )
                 )
-            )
-            return json.loads(response.text)
-        except Exception as e:
-            print(f"النموذج {model_name} مشغول أو غير متاح حالياً ({e})، جاري التبديل للنموذج التالي...")
-            time.sleep(2)
+                return json.loads(response.text)
+            except Exception as e:
+                print(f"النموذج {model_name} مشغول حالياً ({e})، جاري التبديل...")
+                time.sleep(5)
+        if attempt == 0:
+            print("انتظار 15 ثانية قبل إعادة المحاولة لتجاوز ضغط السيرفرات...")
+            time.sleep(15)
             
-    raise RuntimeError("جميع نماذج Gemini مشغولة حالياً، سيتم المحاولة في الدورة القادمة.")
+    raise RuntimeError("خوادم Gemini تشهد ضغطاً مؤقتاً، سيعيد الوكيل المحاولة تلقائياً في الساعة القادمة.")
 
 def send_email(subject, news_list):
     sender = os.environ["EMAIL_SENDER"].strip()
@@ -239,9 +243,3 @@ def main():
             )
             pending_sheet.clear()
             pending_sheet.append_row(["Timestamp", "Formatted_News"])
-            print("تم إرسال النشرة الدورية وتفريغ قائمة الانتظار.")
-        else:
-            print("حان موعد النشرة الدورية ولكن لا توجد أخبار متراكمة.")
-
-if __name__ == "__main__":
-    main()
