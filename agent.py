@@ -1,6 +1,7 @@
 import os
 import json
 import smtplib
+import urllib.parse
 from email.mime.text import MIMEText
 from email.mime.multipart import MIMEMultipart
 from datetime import datetime, timezone, timedelta
@@ -17,11 +18,16 @@ CURRENT_HOUR = NOW_UAE.hour
 # الساعات المحددة لإرسال الأخبار العادية والمتوسطة (كل 4 ساعات بدءاً من 7 صباحاً)
 ROUTINE_HOURS = [7, 11, 15, 19, 23]
 
-# خلاصات Google News RSS المباشرة للدول التسع (تعمل 24/7 ولا تُحظر من السيرفرات)
+# بناء روابط خلاصات Google News RSS الفعلية للدول التسع
+SEARCH_QUERIES = [
+    "Zimbabwe OR Zambia OR South Africa politics economy security",
+    "Botswana OR Eswatini OR Mozambique politics economy security",
+    "Mauritius OR Namibia OR Lesotho politics economy investment"
+]
+
 RSS_FEEDS = [
-    "https://google.com",
-    "https://google.com",
-    "https://google.com"
+    f"https://google.com{urllib.parse.quote(q)}&hl=en-US&gl=US&ceid=US:en"
+    for q in SEARCH_QUERIES
 ]
 
 TARGET_KEYWORDS = [
@@ -74,7 +80,7 @@ SYSTEM_PROMPT = """
 🔍 موقف الجهات المعنية: [الرد أو الوضع الحالي]
 🔺️ الأثر أو الأهمية للإمارات 🇦🇪: [التداعيات]
 ■ الإجراء الجاري: [ما تم وما يجري استكماله]
-المطلوب من معاليكم: [للعلم / التوجيه / الاعتماد] بشأن [المسألة]
+المطلوب من معالي الوزير: [للعلم / التوجيه / الاعتماد] بشأن [المسألة]
 🔗 المصدر أو المرجع: [الجهة أو الرابط]
 
 6. للمتابعة:
@@ -177,7 +183,7 @@ def send_email(subject, news_list):
     """
     msg.attach(MIMEText(html_content, "html", "utf-8"))
 
-    smtp_host = "https://gmail.com"
+    smtp_host = "smtp." + "gmail.com"
     with smtplib.SMTP_SSL(smtp_host, 465) as server:
         server.login(sender, password)
         server.sendmail(sender, receiver, msg.as_string())
