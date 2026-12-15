@@ -111,22 +111,19 @@ def connect_google_sheets():
     client = gspread.service_account_from_dict(creds_json)
     spreadsheet = client.open_by_key(os.environ["SPREADSHEET_ID_SOUTH"])
     
-    # 1. ورقة الأرشيف ومنع التكرار
     archive_sheet = spreadsheet.sheet1
     
-    # 2. ورقة الانتظار للنشرة الدورية (كل 4 ساعات)
     try:
         pending_sheet = spreadsheet.worksheet("Pending")
     except gspread.exceptions.WorksheetNotFound:
         pending_sheet = spreadsheet.add_worksheet(title="Pending", rows="100", cols="2")
         pending_sheet.append_row(["Timestamp", "Formatted_News"])
         
-    # 3. ورقة التعلم المستمر والذاكرة التراكمية
     try:
         learning_sheet = spreadsheet.worksheet("Learning_Memory")
     except gspread.exceptions.WorksheetNotFound:
         learning_sheet = spreadsheet.add_worksheet(title="Learning_Memory", rows="100", cols="2")
-        learning_sheet.append_row(["Rule_or_Feedback (اكتب توجيهاتك وملاحظاتك التحريرية هنا)", "Best_Example (أضف نماذج أخبار مفضلة ليقلدها الوكيل)"])
+        learning_sheet.append_row(["Rule_or_Feedback", "Best_Example"])
         learning_sheet.append_row(["ركز في التقييم على الأبعاد الجيوسياسية، سلاسل إمداد المعادن الحيوية، والاستقرار الأمني.", ""])
         
     return archive_sheet, pending_sheet, learning_sheet
@@ -144,7 +141,7 @@ def build_dynamic_prompt(learning_sheet):
         if len(row) > 1 and row[1].strip():
             examples.append(row[1].strip())
             
-    dynamic_section = "\n\n# ذاكرة التعلم المستمر وتوجيهات معالي الوزير المحدثة (يجب تطبيقها بدقة):\n"
+    dynamic_section = "\n\n# ذاكرة التعلم المستمر وتوجيهات معالي الوزير المحدثة:\n"
     if rules:
         dynamic_section += "## قواعد وتوجيهات تحريرية إضافية:\n" + "\n".join(rules) + "\n"
     if examples:
@@ -229,3 +226,10 @@ def send_email(subject, news_list):
       </body>
     </html>
     """
+    msg.attach(MIMEText(html_content, "html", "utf-8"))
+
+    smtp_host = "smtp." + "gmail.com"
+    with smtplib.SMTP_SSL(smtp_host, 465) as server:
+        server.login(sender, password)
+        server.sendmail(sender, receiver, msg.as_string())
+
