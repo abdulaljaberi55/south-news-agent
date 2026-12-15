@@ -104,6 +104,8 @@ BASE_SYSTEM_PROMPT = """
   "routine_news": ["نص الخبر العادي أو المتوسط الأول بصيغة القوالب 1 أو 3 أو 4 أو 5 أو 6", "..."]
 }
 إذا لم تجد أخباراً مهمة في أي فئة، اترك قائمتها فارغة [].
+"""
+
 def connect_google_sheets():
     creds_json = json.loads(os.environ["GOOGLE_SHEETS_CREDENTIALS"])
     client = gspread.service_account_from_dict(creds_json)
@@ -215,15 +217,7 @@ def send_email(subject, news_list):
     msg["From"] = sender
     msg["To"] = receiver
 
-    html_content = f"""
-    <html dir="rtl" lang="ar">
-      <body style="font-family: Arial, Tahoma, sans-serif; line-height: 1.7; color: #1a1a1a; direction: rtl; text-align: right;">
-        <div style="max-width: 720px; margin: auto; padding: 20px; border: 1px solid #d0d7de; border-radius: 8px; background-color: #ffffff;">
-          {formatted_html}
-        </div>
-      </body>
-    </html>
-    """
+    html_content = '<html dir="rtl" lang="ar"><body style="font-family: Arial, Tahoma, sans-serif; line-height: 1.7; color: #1a1a1a; direction: rtl; text-align: right;"><div style="max-width: 720px; margin: auto; padding: 20px; border: 1px solid #d0d7de; border-radius: 8px; background-color: #ffffff;">' + formatted_html + '</div></body></html>'
     msg.attach(MIMEText(html_content, "html", "utf-8"))
 
     smtp_host = "smtp." + "gmail.com"
@@ -232,54 +226,3 @@ def send_email(subject, news_list):
         server.sendmail(sender, receiver, msg.as_string())
 
 def main():
-    print(f"بدء التشغيل - توقيت الإمارات: {NOW_UAE.strftime('%Y-%m-%d %H:%M')}")
-    archive_sheet, pending_sheet, learning_sheet = connect_google_sheets()
-    
-    dynamic_system_prompt = build_dynamic_prompt(learning_sheet)
-    articles, rows_to_add = fetch_new_articles(archive_sheet)
-    
-    urgent_items = []
-    routine_items = []
-
-    if articles:
-        print(f"تم رصد {len(articles)} خبر جديد. جاري التحليل والتقييم...")
-        result = analyze_with_gemini(articles, dynamic_system_prompt)
-        urgent_items = result.get("urgent_news", [])
-        routine_items = result.get("routine_news", [])
-        
-        if rows_to_add:
-            archive_sheet.append_rows(rows_to_add)
-    else:
-        print("لم يتم العثور على أخبار جديدة في خلاصات RSS.")
-
-    if urgent_items:
-        print(f"يوجد {len(urgent_items)} خبر عاجل! جاري الإرسال الفوري...")
-        send_email(
-            subject=f"🚨 عاجل جداً | إحاطة الجنوب الأفريقي ({NOW_UAE.strftime('%H:%M')})",
-            news_list=urgent_items
-        )
-
-    if routine_items:
-        now_str = NOW_UAE.strftime("%Y-%m-%d %H:%M")
-        rows = [[now_str, item] for item in routine_items]
-        pending_sheet.append_rows(rows)
-        print(f"تم تخزين {len(routine_items)} خبر في قائمة الانتظار للنشرة الدورية.")
-
-    if CURRENT_HOUR in ROUTINE_HOURS:
-        pending_records = pending_sheet.get_all_values()
-        if len(pending_records) > 1:
-            all_routine_news = [row[1] for row in pending_records[1:] if len(row) > 1]
-            print(f"حان موعد النشرة الدورية ({CURRENT_HOUR}:00). جاري إرسال {len(all_routine_news)} خبر...")
-            send_email(
-                subject=f"📌 الإحاطة الدورية للجنوب الأفريقي - {NOW_UAE.strftime('%Y-%m-%d | %H:%M')}",
-                news_list=all_routine_news
-            )
-            pending_sheet.clear()
-            pending_sheet.append_row(["Timestamp", "Formatted_News"])
-            print("تم إرسال النشرة الدورية وتفريغ قائمة الانتظار.")
-        else:
-            print("حان موعد النشرة الدورية ولكن لا توجد أخبار متراكمة.")
-
-if __name__ == "__main__":
-    main()
-
