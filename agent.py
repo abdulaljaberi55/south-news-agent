@@ -240,6 +240,12 @@ def main():
             send_email(
                 subject=f"📌 الإحاطة الدورية للجنوب الأفريقي - {NOW_UAE.strftime('%Y-%m-%d | %H:%M')}",
                 news_list=all_routine_news
-            )
+               )
             pending_sheet.clear()
             pending_sheet.append_row(["Timestamp", "Formatted_News"])
+            print("تم إرسال النشرة الدورية وتفريغ قائمة الانتظار.")
+        else:
+            print("حان موعد النشرة الدورية ولكن لا توجد أخبار متراكمة.")
+
+if __name__ == "__main__":
+    main()
