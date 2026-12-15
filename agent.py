@@ -104,7 +104,7 @@ def connect_google_sheets():
     ]
     creds = Credentials.from_service_account_info(creds_json, scopes=scopes)
     client = gspread.authorize(creds)
-    spreadsheet = client.open_by_key(os.environ["SPREADSHEET_ID"])
+    spreadsheet = client.open_by_key(os.environ["SPREADSHEET_ID_SOUTH"])
     
     # الورقة الأولى للأرشيف ومنع التكرار
     archive_sheet = spreadsheet.sheet1
@@ -146,7 +146,7 @@ def fetch_new_articles(archive_sheet):
     return new_articles
 
 def analyze_with_gemini(articles):
-    client = genai.Client(api_key=os.environ["GEMINI_API_KEY"])
+    client = genai.Client(api_key=os.environ["UAE_NEWS_AGEN"])
     combined_text = "\n\n===\n\n".join(articles[:25])
     
     prompt = f"حلل الأخبار التالية وصنفها بدقة إلى عاجل جداً (urgent_news) أو عادي/متوسط (routine_news) وفق القوالب المعتمدة:\n\n{combined_text}"
@@ -222,14 +222,13 @@ def main():
     # 3. التحقق مما إذا حان موعد النشرة الدورية (كل 4 ساعات: 7 ص، 11 ص، 3 م، 7 م، 11 م)
     if CURRENT_HOUR in ROUTINE_HOURS:
         pending_records = pending_sheet.get_all_values()
-        if len(pending_records) > 1: # يوجد أخبار غير العنوان الرئيسي
+        if len(pending_records) > 1:
             all_routine_news = [row[1] for row in pending_records[1:] if len(row) > 1]
             print(f"حان موعد النشرة الدورية ({CURRENT_HOUR}:00). جاري إرسال {len(all_routine_news)} خبر...")
             send_email(
                 subject=f"📌 الإحاطة الدورية للجنوب الأفريقي - {NOW_UAE.strftime('%Y-%m-%d | %H:%M')}",
                 news_list=all_routine_news
             )
-            # تفريغ قائمة الانتظار بعد الإرسال بنجاح
             pending_sheet.clear()
             pending_sheet.append_row(["Timestamp", "Formatted_News"])
             print("تم إرسال النشرة الدورية وتفريغ قائمة الانتظار.")
