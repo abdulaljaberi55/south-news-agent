@@ -17,6 +17,7 @@ CURRENT_HOUR = NOW_UAE.hour
 # الساعات المحددة لإرسال الأخبار العادية والمتوسطة (كل 4 ساعات بدءاً من 7 صباحاً)
 ROUTINE_HOURS = [7, 11, 15, 19, 23]
 
+# روابط خلاصات RSS الكاملة
 RSS_FEEDS = [
     "https://allafrica.com",
     "https://dailymaverick.co.za",
@@ -100,10 +101,8 @@ def connect_google_sheets():
     client = gspread.service_account_from_dict(creds_json)
     spreadsheet = client.open_by_key(os.environ["SPREADSHEET_ID_SOUTH"])
     
-    # الورقة الأولى للأرشيف ومنع التكرار
     archive_sheet = spreadsheet.sheet1
     
-    # الورقة الثانية لتجميع الأخبار العادية والمتوسطة لحين موعد النشرة (كل 4 ساعات)
     try:
         pending_sheet = spreadsheet.worksheet("Pending")
     except gspread.exceptions.WorksheetNotFound:
@@ -180,6 +179,7 @@ def send_email(subject, news_list):
     """
     msg.attach(MIMEText(html_content, "html", "utf-8"))
 
+    # تصحيح عنوان خادم البريد إلى https://gmail.com
     with smtplib.SMTP_SSL("https://gmail.com", 465) as server:
         server.login(sender, password)
         server.sendmail(sender, receiver, msg.as_string())
@@ -197,6 +197,8 @@ def main():
         result = analyze_with_gemini(articles)
         urgent_items = result.get("urgent_news", [])
         routine_items = result.get("routine_news", [])
+    else:
+        print("لم يتم العثور على أخبار جديدة في خلاصات RSS.")
 
     # 1. التعامل مع الأخبار العاجلة (تُرسل فوراً ساعة بساعة)
     if urgent_items:
