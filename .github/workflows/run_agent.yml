@@ -1,0 +1,31 @@
+name: Southern Africa Intelligence Agent
+
+on:
+  schedule:
+    # يعمل كل ساعة من 7 صباحاً حتى 11 مساءً بتوقيت الإمارات (03:00 إلى 19:00 UTC)
+    - cron: '0 3-19 * * *'
+  workflow_dispatch: # للتشغيل اليدوي الفوري عند التجربة
+
+jobs:
+  run-briefing:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Set up Python
+        uses: actions/setup-python@v5
+        with:
+          python-version: '3.11'
+
+      - name: Install dependencies
+        run: pip install -r requirements.txt
+
+      - name: Run Intelligence Agent
+        env:
+          GEMINI_API_KEY: ${{ secrets.GEMINI_API_KEY }}
+          GOOGLE_SHEETS_CREDENTIALS: ${{ secrets.GOOGLE_SHEETS_CREDENTIALS }}
+          SPREADSHEET_ID: ${{ secrets.SPREADSHEET_ID }}
+          EMAIL_SENDER: ${{ secrets.EMAIL_SENDER }}
+          EMAIL_APP_PASSWORD: ${{ secrets.EMAIL_APP_PASSWORD }}
+        run: python agent.py
