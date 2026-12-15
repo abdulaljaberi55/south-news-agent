@@ -1,5 +1,6 @@
 import os
 import json
+import time
 import smtplib
 import urllib.parse
 from email.mime.text import MIMEText
@@ -137,32 +138,38 @@ def fetch_new_articles(archive_sheet):
                 new_articles.append(f"Title: {title}\nSummary: {summary}\nLink: {link}\nSource: {source_name}")
                 existing_links.add(link)
                 rows_to_add.append([link, title, now_str])
-
-    if rows_to_add:
-        archive_sheet.append_rows(rows_to_add)
         
-    return new_articles
+    return new_articles, rows_to_add
 
 def analyze_with_gemini(articles):
-    client = genai.Client(api_key=os.environ["UAE_NEWS_AGEN"])
+    client = genai.Client(api_key=os.environ["UAE_NEWS_AGEN"].strip())
     combined_text = "\n\n===\n\n".join(articles[:25])
-    
     prompt = f"حلل الأخبار التالية وصنفها بدقة إلى عاجل جداً (urgent_news) أو عادي/متوسط (routine_news) وفق القوالب المعتمدة:\n\n{combined_text}"
     
-    response = client.models.generate_content(
-        model="gemini-3.5-flash-lite",
-        contents=prompt,
-        config=types.GenerateContentConfig(
-            system_instruction=SYSTEM_PROMPT,
-            temperature=0.2,
-            response_mime_type="application/json"
-        )
-    )
-    return json.loads(response.text)
+    models_to_try = ["gemini-3.5-flash-lite", "gemini-3.5-flash", "gemini-2.5-flash-lite"]
+    
+    for model_name in models_to_try:
+        try:
+            print(f"جاري التحليل باستخدام نموذج: {model_name}...")
+            response = client.models.generate_content(
+                model=model_name,
+                contents=prompt,
+                config=types.GenerateContentConfig(
+                    system_instruction=SYSTEM_PROMPT,
+                    temperature=0.2,
+                    response_mime_type="application/json"
+                )
+            )
+            return json.loads(response.text)
+        except Exception as e:
+            print(f"النموذج {model_name} مشغول أو غير متاح حالياً ({e})، جاري التبديل للنموذج التالي...")
+            time.sleep(2)
+            
+    raise RuntimeError("جميع نماذج Gemini مشغولة حالياً، سيتم المحاولة في الدورة القادمة.")
 
 def send_email(subject, news_list):
-    sender = os.environ["EMAIL_SENDER"]
-    password = os.environ["EMAIL_APP_PASSWORD"]
+    sender = os.environ["EMAIL_SENDER"].strip()
+    password = os.environ["EMAIL_APP_PASSWORD"].replace(" ", "").strip()
     receiver = "b7ar_alj7eem@hotmail.com"
 
     report_body = "\n\n----------------------------------------\n\n".join(news_list)
@@ -192,7 +199,7 @@ def send_email(subject, news_list):
 def main():
     print(f"بدء التشغيل - توقيت الإمارات: {NOW_UAE.strftime('%Y-%m-%d %H:%M')}")
     archive_sheet, pending_sheet = connect_google_sheets()
-    articles = fetch_new_articles(archive_sheet)
+    articles, rows_to_add = fetch_new_articles(archive_sheet)
     
     urgent_items = []
     routine_items = []
@@ -202,10 +209,12 @@ def main():
         result = analyze_with_gemini(articles)
         urgent_items = result.get("urgent_news", [])
         routine_items = result.get("routine_news", [])
+        
+        if rows_to_add:
+            archive_sheet.append_rows(rows_to_add)
     else:
         print("لم يتم العثور على أخبار جديدة في خلاصات RSS.")
 
-    # 1. التعامل مع الأخبار العاجلة (تُرسل فوراً ساعة بساعة)
     if urgent_items:
         print(f"يوجد {len(urgent_items)} خبر عاجل! جاري الإرسال الفوري...")
         send_email(
@@ -213,14 +222,12 @@ def main():
             news_list=urgent_items
         )
 
-    # 2. حفظ الأخبار العادية والمتوسطة في الورقة المؤقتة (Pending)
     if routine_items:
         now_str = NOW_UAE.strftime("%Y-%m-%d %H:%M")
         rows = [[now_str, item] for item in routine_items]
         pending_sheet.append_rows(rows)
         print(f"تم تخزين {len(routine_items)} خبر في قائمة الانتظار للنشرة الدورية.")
 
-    # 3. التحقق مما إذا حان موعد النشرة الدورية (كل 4 ساعات: 7 ص، 11 ص، 3 م، 7 م، 11 م)
     if CURRENT_HOUR in ROUTINE_HOURS:
         pending_records = pending_sheet.get_all_values()
         if len(pending_records) > 1:
