@@ -12,27 +12,40 @@ import gspread
 from google import genai
 from google.genai import types
 
+# ضبط التوقيت على توقيت الإمارات (GMT+4)
 UAE_TZ = timezone(timedelta(hours=4))
 NOW_UAE = datetime.now(UAE_TZ)
 CURRENT_HOUR = NOW_UAE.hour
+CURRENT_WEEKDAY = NOW_UAE.weekday() # 4 = يوم الجمعة (Friday)
+
+# الساعات المحددة لإرسال الأخبار العادية والمتوسطة (كل 4 ساعات بدءاً من 7 صباحاً)
 ROUTINE_HOURS = [7, 11, 15, 19, 23]
 
-SEARCH_QUERIES = [
+# 1. خلاصات البحث الإنجليزية (السياسة والاقتصاد والأمن خلال 24 ساعة)
+EN_QUERIES = [
     "Zimbabwe OR Zambia OR South Africa politics economy security when:1d",
     "Botswana OR Eswatini OR Mozambique politics economy security when:1d",
-    "Mauritius OR Namibia OR Lesotho politics economy investment when:1d"
+    "Mauritius OR Namibia OR Lesotho politics economy investment when:1d",
+    # 2. رادار الفرص الاستثمارية والمعادن الحيوية والموانئ والطاقة
+    "(Zimbabwe OR Zambia OR South Africa OR Botswana OR Namibia OR Mozambique) (lithium OR copper OR cobalt OR mining OR port OR renewable energy OR tender) when:1d"
 ]
 
-BASE_RSS_URL = "https://news.google." + "com/rss/search?q="
 RSS_FEEDS = [
-    f"{BASE_RSS_URL}{urllib.parse.quote(q)}&hl=en-US&gl=US&ceid=US:en"
-    for q in SEARCH_QUERIES
+    f"https://google.com{urllib.parse.quote(q)}&hl=en-US&gl=US&ceid=US:en"
+    for q in EN_QUERIES
 ]
+
+# 3. إضافة المصدر البرتغالي لموزمبيق 🇲🇿 (أسبقية رصد تطورات كابو ديلغادو والغاز)
+PT_QUERY = "Moçambique segurança OR economia OR gás OR Cabo Delgado when:1d"
+RSS_FEEDS.append(
+    f"https://google.com{urllib.parse.quote(PT_QUERY)}&hl=pt-PT&gl=PT&ceid=PT:pt"
+)
 
 TARGET_KEYWORDS = [
     "zimbabwe", "zambia", "south africa", "botswana", "eswatini", 
-    "swaziland", "mozambique", "mauritius", "namibia", "lesotho",
-    "sadc", "harare", "lusaka", "pretoria", "gaborone", "maputo", "windhoek", "mbabane", "port louis", "maseru"
+    "swaziland", "mozambique", "moçambique", "mauritius", "namibia", "lesotho",
+    "sadc", "harare", "lusaka", "pretoria", "gaborone", "maputo", "windhoek", 
+    "mbabane", "port louis", "maseru", "cabo delgado", "lithium", "copper", "cobalt"
 ]
 
 BASE_SYSTEM_PROMPT = """
@@ -41,9 +54,14 @@ BASE_SYSTEM_PROMPT = """
 
 قواعد الرموز:
 - الأيقونات: 🚨 (عاجل جداً)، 📌 (للإحاطة والعلم)، 🔄 (للمتابعة).
-- التفاصيل: ⭕️ (سياسي/قانوني حساس)، ⚠️ (تحذير أمني)، ■ أو ● (نقاط وتفاصيل)، 🔍 (سياق مقارن)، 🔺️ (تقييم جوهري/أمني/استراتيجي)، 🔹️ (تقييم سياسي/اقتصادي)، 🔗 (المصدر).
+- التفاصيل: ⭕️ (سياسي/قانوني حساس)، ⚠️ (تحذير أمني)، ■ أو ● (نقاط وتفاصيل)، 🔍 (سياق مقارن أو تنويه مصدر)، 🔺️ (تقييم جوهري/أمني/استراتيجي)، 🔹️ (تقييم سياسي/اقتصادي)، 🔗 (المصدر).
 
-القوالب الستة الإلزامية (اختر قالباً واحداً فقط لكل خبر ذي أهمية استراتيجية، وتجاهل الأخبار الرياضية أو الفنية أو غير المهمة، والتزم بالصيغة الحرفية لكل قالب):
+القواعد التحليلية الذكية:
+1. الترجمة الدقيقة: إذا ورد الخبر باللغة البرتغالية (من موزمبيق 🇲🇿)، ترجمه وصغه بلغة عربية دبلوماسية رصينة.
+2. كشف التضارب وتعدد المصادر: قارن الأخبار المتشابهة؛ إذا كان الحدث الحساس أو الأمني منقولاً عن مصدر إعلامي واحد فقط دون تأكيد رسمي، أضف سطراً يبدأ بـ: `🔍 تنويه: الخبر منقول عن مصدر واحد ولم يصدر تأكيد رسمي حتى الآن.`
+3. رادار الفرص الإماراتية 🇦🇪: عند رصد مناقصة كبرى، اكتشاف معادن حيوية (ليثيوم، نحاس، كوبالت، ألماس)، أو مشاريع موانئ وطاقة متجددة، صنفها ضمن القالب 4 (لطلب التوجيه) أو القالب 3 (للإحاطة) مع إبراز الفرصة للإمارات.
+
+القوالب الستة الإلزامية (اختر قالباً واحداً فقط لكل خبر ذي أهمية استراتيجية، وتجاهل الأخبار الرياضية أو الفنية أو غير المهمة):
 
 1. خبر للنشر في مجموعة الأخبار:
 [علم الدولة] [اسم الدولة] | [عنوان الخبر]
@@ -164,27 +182,24 @@ def fetch_new_articles(archive_sheet):
                 new_articles.append(f"Title: {title}\nPublished: {pub_date}\nSummary: {summary}\nLink: {link}\nSource: {source_name}")
                 existing_links.add(link)
                 rows_to_add.append([link, title, now_str])
-    return new_articles[:15], rows_to_add[:15]
+    return new_articles[:20], rows_to_add[:20]
 
-def analyze_with_gemini(articles, dynamic_system_prompt):
+def call_gemini_with_fallback(prompt, system_instruction, json_mode=True):
     client = genai.Client(api_key=os.environ["UAE_NEWS_AGEN"].strip())
-    combined_text = "\n\n===\n\n".join(articles)
-    prompt = f"حلل الأخبار التالية (المنشورة خلال آخر 24 ساعة فقط) وصنفها بدقة إلى عاجل جداً (urgent_news) أو عادي/متوسط (routine_news) وفق القوالب المعتمدة، مع كتابة التقييم الاستراتيجي لكل خبر:\n\n{combined_text}"
     models_to_try = ["gemini-3.5-flash-lite", "gemini-3.5-flash"]
     for attempt in range(2):
         for model_name in models_to_try:
             try:
-                print(f"المحاولة {attempt + 1}: جاري التحليل باستخدام نموذج {model_name}...")
+                print(f"المحاولة {attempt + 1}: جاري المعالجة باستخدام نموذج {model_name}...")
+                config_args = {"system_instruction": system_instruction, "temperature": 0.2}
+                if json_mode:
+                    config_args["response_mime_type"] = "application/json"
                 response = client.models.generate_content(
                     model=model_name,
                     contents=prompt,
-                    config=types.GenerateContentConfig(
-                        system_instruction=dynamic_system_prompt,
-                        temperature=0.2,
-                        response_mime_type="application/json"
-                    )
+                    config=types.GenerateContentConfig(**config_args)
                 )
-                return json.loads(response.text)
+                return json.loads(response.text) if json_mode else response.text.strip()
             except Exception as e:
                 print(f"النموذج {model_name} مشغول حالياً ({e})، جاري التبديل...")
                 time.sleep(5)
@@ -192,6 +207,41 @@ def analyze_with_gemini(articles, dynamic_system_prompt):
             print("انتظار 15 ثانية قبل إعادة المحاولة لتجاوز ضغط السيرفرات...")
             time.sleep(15)
     raise RuntimeError("خوادم Gemini تشهد ضغطاً مؤقتاً، سيعيد الوكيل المحاولة تلقائياً في الساعة القادمة.")
+
+def generate_weekly_synthesis(archive_sheet):
+    print("بدء إعداد المذكرة التحليلية الأسبوعية الشاملة...")
+    records = archive_sheet.get_all_values()
+    if len(records) <= 1:
+        return None
+    seven_days_ago = NOW_UAE - timedelta(days=7)
+    weekly_titles = []
+    for row in records[1:]:
+        if len(row) >= 3:
+            try:
+                row_dt = datetime.strptime(row[2].strip(), "%Y-%m-%d %H:%M").replace(tzinfo=UAE_TZ)
+                if row_dt >= seven_days_ago:
+                    weekly_titles.append(f"- [{row[2]}] {row[1]}")
+            except ValueError:
+                continue
+    if len(weekly_titles) < 3:
+        print("عدد أخبار الأسبوع غير كافٍ لإصدار مذكرة أسبوعية.")
+        return None
+    weekly_prompt = f"""
+بصفتك كبير مستشاري التحليل الاستراتيجي، اكتب "مذكرة إحاطة أسبوعية شاملة" مرفوعة لمعالي وزير الدولة تلخص اتجاهات الأسبوع الماضي في دول الجنوب الأفريقي التسع بناءً على رصدنا التالي:
+
+{chr(10).join(weekly_titles[:80])}
+
+يجب أن تتضمن المذكرة الأقسام التالية بوضوح وتنسيق دبلوماسي رفيع مع استخدام الأعلام والرموز المعتمدة:
+1. 📌 الخلاصة التنفيذية للأسبوع (أهم 3 تحولات كبرى).
+2. ⚠️ رادار المخاطر الأمنية والسياسية المتصاعدة (مع تقييم مستوى الخطورة).
+3. 🔺️ خارطة الفرص الاستثمارية والاقتصادية لدولة الإمارات 🇦🇪 (المعادن الحيوية، الطاقة، الموانئ).
+4. 🔍 توصيات المتابعة للأسبوع القادم.
+"""
+    return call_gemini_with_fallback(
+        prompt=weekly_prompt,
+        system_instruction="أنت مستشار استراتيجي رفيع المستوى في وزارة الخارجية الإماراتية. اكتب بلغة عربية دبلوماسية موجزة ودقيقة.",
+        json_mode=False
+    )
 
 def send_email(subject, news_list):
     sender = os.environ["EMAIL_SENDER"].strip()
@@ -220,8 +270,9 @@ def main():
     urgent_items = []
     routine_items = []
     if articles:
-        print(f"تم رصد {len(articles)} خبر جديد خلال آخر 24 ساعة. جاري التحليل والتقييم...")
-        result = analyze_with_gemini(articles, dynamic_system_prompt)
+        print(f"تم رصد {len(articles)} خبر جديد (إنجليزي وبرتغالي ورادار استثماري). جاري التحليل...")
+        prompt = f"حلل الأخبار التالية وصنفها بدقة إلى عاجل جداً (urgent_news) أو عادي/متوسط (routine_news) وفق القوالب المعتمدة، مع كشف أي تضارب في المصادر وترجمة الأخبار البرتغالية:\n\n" + "\n\n===\n\n".join(articles)
+        result = call_gemini_with_fallback(prompt, dynamic_system_prompt, json_mode=True)
         urgent_items = result.get("urgent_news", [])
         routine_items = result.get("routine_news", [])
         if rows_to_add:
@@ -253,6 +304,15 @@ def main():
             print("تم إرسال النشرة الدورية وتفريغ قائمة الانتظار.")
         else:
             print("حان موعد النشرة الدورية ولكن لا توجد أخبار متراكمة.")
+    # التقرير الأسبوعي الشامل: يعمل كل يوم جمعة (weekday == 4) الساعة 11:00 صباحاً
+    if CURRENT_WEEKDAY == 4 and CURRENT_HOUR == 11:
+        weekly_report = generate_weekly_synthesis(archive_sheet)
+        if weekly_report:
+            send_email(
+                subject=f"📊 المذكرة التحليلية الأسبوعية الشاملة | الجنوب الأفريقي ({NOW_UAE.strftime('%Y-%m-%d')})",
+                news_list=[weekly_report]
+            )
+            print("تم إرسال المذكرة التحليلية الأسبوعية بنجاح!")
 
 if __name__ == "__main__":
     main()
