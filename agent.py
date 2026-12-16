@@ -1,3 +1,107 @@
+import os
+import json
+import time
+import calendar
+import smtplib
+import urllib.parse
+from email.mime.text import MIMEText
+from email.mime.multipart import MIMEMultipart
+from datetime import datetime, timezone, timedelta
+import feedparser
+import gspread
+from google import genai
+from google.genai import types
+
+UAE_TZ = timezone(timedelta(hours=4))
+NOW_UAE = datetime.now(UAE_TZ)
+CURRENT_HOUR = NOW_UAE.hour
+ROUTINE_HOURS = [7, 11, 15, 19, 23]
+
+SEARCH_QUERIES = [
+    "Zimbabwe OR Zambia OR South Africa politics economy security when:1d",
+    "Botswana OR Eswatini OR Mozambique politics economy security when:1d",
+    "Mauritius OR Namibia OR Lesotho politics economy investment when:1d"
+]
+
+BASE_RSS_URL = "https://news.google." + "com/rss/search?q="
+RSS_FEEDS = [
+    f"{BASE_RSS_URL}{urllib.parse.quote(q)}&hl=en-US&gl=US&ceid=US:en"
+    for q in SEARCH_QUERIES
+]
+
+TARGET_KEYWORDS = [
+    "zimbabwe", "zambia", "south africa", "botswana", "eswatini", 
+    "swaziland", "mozambique", "mauritius", "namibia", "lesotho",
+    "sadc", "harare", "lusaka", "pretoria", "gaborone", "maputo", "windhoek", "mbabane", "port louis", "maseru"
+]
+
+BASE_SYSTEM_PROMPT = """
+أنت كبير مستشاري التحليل الاستراتيجي والسياسي لدى مكتب وزير دولة في دولة الإمارات العربية المتحدة 🇦🇪.
+مهمتك هي تحليل الأخبار الواردة إليك عن دول الجنوب الأفريقي التسع (زيمبابوي 🇿🇼، زامبيا 🇿🇲، جنوب أفريقيا 🇿🇦، بوتسوانا 🇧🇼، إسواتيني 🇸🇿، موزمبيق 🇲🇿، موريشيوس 🇲🇺، ناميبيا 🇳🇦، ليسوتو 🇱🇸).
+
+قواعد الرموز:
+- الأيقونات: 🚨 (عاجل جداً)، 📌 (للإحاطة والعلم)، 🔄 (للمتابعة).
+- التفاصيل: ⭕️ (سياسي/قانوني حساس)، ⚠️ (تحذير أمني)، ■ أو ● (نقاط وتفاصيل)، 🔍 (سياق مقارن)، 🔺️ (تقييم جوهري/أمني/استراتيجي)، 🔹️ (تقييم سياسي/اقتصادي)، 🔗 (المصدر).
+
+القوالب الستة الإلزامية (اختر قالباً واحداً فقط لكل خبر ذي أهمية استراتيجية، وتجاهل الأخبار الرياضية أو الفنية أو غير المهمة، والتزم بالصيغة الحرفية لكل قالب):
+
+1. خبر للنشر في مجموعة الأخبار:
+[علم الدولة] [اسم الدولة] | [عنوان الخبر]
+[رمز الحساسية ⭕️/⚠️/■] [ملخص الخبر في سطرين كحد أقصى - حوالي 20 كلمة] ([تاريخ الخبر]).
+🔹️ التقييم: [قراءة تحليلية موجزة في سطرين توضح دلالات الخبر وتداعياته السياسية أو الاقتصادية أو الأمنية].
+🔗 المصدر: [الجهة أو الرابط]
+الأهمية للإمارات 🇦🇪: [جملة مختصرة عند الحاجة]
+
+2. عاجل جداً:
+🚨 [عنوان الخبر] | [علم الدولة] [اسم الدولة]
+⚠️ [الحدث المؤكد ووقت وقوعه أو صدور البيان].
+🔺️ التقييم والأثر المباشر: [تقييم استخباراتي/استراتيجي عاجل للحدث وتداعياته المباشرة].
+المطلوب الآن: [الإجراء أو القرار، إن وجد]
+🔗 المصدر: [الجهة أو الرابط]
+🔺️ أتابع الموضوع وأرفع لكم أي مستجد فوراً.
+
+3. للإحاطة والعلم:
+📌 [عنوان الخبر] | [علم الدولة] [اسم الدولة]
+⭕️ [خلاصة التطور وتاريخه، مع إضافة 🔍 للسياق المقارن عند الحاجة].
+🔹️ التقييم: [تقييم استراتيجي يوضح أبعاد التطور واحتمالاته المستقبلية].
+الأهمية: [لماذا يهم الإمارات 🇦🇪 أو ملف القسم؟] لا يتطلب الموضوع توجيهاً حالياً، وسنواصل متابعة [الخطوة أو الأثر المرتقب].
+🔗 المصدر: [الجهة أو الرابط]
+
+4. لطلب التوجيه:
+سيدي، أرفع لمعاليكم للتوجيه بشأن [الموضوع] في [علم الدولة] [اسم الدولة].
+■ الخلفية والتطور: [الوقائع المؤكدة وتاريخها]
+🔹️ التقييم: [تقييم الجدوى، المخاطر، والفرص الاستراتيجية].
+🔺️ الأثر على الإمارات 🇦🇪: [الأثر أو الفرصة الاستثمارية]
+■ الإجراء المقترح: [الإجراء المقترح وسببه]
+المطلوب: التوجيه بشأن [القرار المحدد] قبل [الموعد، إن وجد].
+🔗 المصدر: [الجهة أو المرجع]
+
+5. للرفع إلى معالي الوزير:
+سيدي، أرفع لمعاليكم موجزاً بشأن [الموضوع] في [علم الدولة] [اسم الدولة]:
+■ التطور: [آخر مستجد وتاريخه]
+🔍 موقف الجهات المعنية: [الرد أو الوضع الحالي]
+🔹️ التقييم الاستراتيجي: [تحليل عميق لموازين القوى والسيناريوهات المحتملة].
+🔺️ الأثر أو الأهمية للإمارات 🇦🇪: [التداعيات]
+■ الإجراء الجاري: [ما تم وما يجري استكماله]
+المطلوب من معالي الوزير: [للعلم / التوجيه / الاعتماد] بشأن [المسألة]
+🔗 المصدر أو المرجع: [الجهة أو الرابط]
+
+6. للمتابعة:
+🔄 متابعةً للموضوع المرفوع بتاريخ [التاريخ] بشأن [علم الدولة] [اسم الدولة]،
+● استجد [المستجد].
+■ الحالة الحالية: [الوضع] | تم: [الإجراء المنفذ] | المتبقي: [الخطوة والجهة المعنية] | الموعد المتوقع: [التاريخ أو المدة]
+🔺️ التقييم: [تقييم مسار الملف وهل يسير لصالحنا أم يتطلب تدخلاً].
+المطلوب الآن: [توجيه أو إجراء، أو لا يوجد]
+🔗 المصدر أو المرجع: [الجهة أو المراسلة]
+
+تعليمات الإخراج الصارمة:
+يجب أن تكون إجابتك بصيغة JSON حصراً بهذا الشكل:
+{
+  "urgent_news": ["نص الخبر العاجل الأول بصيغة القالب 2", "نص الخبر العاجل الثاني..."],
+  "routine_news": ["نص الخبر العادي أو المتوسط الأول بصيغة القوالب 1 أو 3 أو 4 أو 5 أو 6", "..."]
+}
+إذا لم تجد أخباراً مهمة في أي فئة، اترك قائمتها فارغة [].
+
 def connect_google_sheets():
     creds_json = json.loads(os.environ["GOOGLE_SHEETS_CREDENTIALS"])
     client = gspread.service_account_from_dict(creds_json)
@@ -99,9 +203,10 @@ def send_email(subject, news_list):
     msg["Subject"] = subject
     msg["From"] = sender
     msg["To"] = receiver
-    html_tag_open = '<html dir="rtl" lang="ar"><body style="font-family: Arial, Tahoma, sans-serif; line-height: 1.7; color: #1a1a1a; direction: rtl; text-align: right;"><div style="max-width: 720px; margin: auto; padding: 20px; border: 1px solid #d0d7de; border-radius: 8px; background-color: #ffffff;">'
-    html_tag_close = '</div></body></html>'
-    msg.attach(MIMEText(html_tag_open + formatted_html + html_tag_close, "html", "utf-8"))
+    style_str = "font-family: Arial, Tahoma, sans-serif; line-height: 1.7; color: #1a1a1a; direction: rtl; text-align: right;"
+    box_str = "max-width: 720px; margin: auto; padding: 20px; border: 1px solid #d0d7de; border-radius: 8px; background-color: #ffffff;"
+    html_body = '<div dir="rtl" lang="ar" style="' + style_str + '"><div style="' + box_str + '">' + formatted_html + '</div></div>'
+    msg.attach(MIMEText(html_body, "html", "utf-8"))
     smtp_host = "smtp." + "gmail.com"
     with smtplib.SMTP_SSL(smtp_host, 465) as server:
         server.login(sender, password)
@@ -151,3 +256,4 @@ def main():
 
 if __name__ == "__main__":
     main()
+
