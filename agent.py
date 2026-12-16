@@ -30,15 +30,17 @@ EN_QUERIES = [
     "(Zimbabwe OR Zambia OR South Africa OR Botswana OR Namibia OR Mozambique) (lithium OR copper OR cobalt OR mining OR port OR renewable energy OR tender) when:1d"
 ]
 
+BASE_RSS_URL = "https://news.google." + "com/rss/search?q="
+
 RSS_FEEDS = [
-    f"https://google.com{urllib.parse.quote(q)}&hl=en-US&gl=US&ceid=US:en"
+    f"{BASE_RSS_URL}{urllib.parse.quote(q)}&hl=en-US&gl=US&ceid=US:en"
     for q in EN_QUERIES
 ]
 
 # 3. إضافة المصدر البرتغالي لموزمبيق 🇲🇿 (أسبقية رصد تطورات كابو ديلغادو والغاز)
 PT_QUERY = "Moçambique segurança OR economia OR gás OR Cabo Delgado when:1d"
 RSS_FEEDS.append(
-    f"https://google.com{urllib.parse.quote(PT_QUERY)}&hl=pt-PT&gl=PT&ceid=PT:pt"
+    f"{BASE_RSS_URL}{urllib.parse.quote(PT_QUERY)}&hl=pt-PT&gl=PT&ceid=PT:pt"
 )
 
 TARGET_KEYWORDS = [
@@ -226,17 +228,16 @@ def generate_weekly_synthesis(archive_sheet):
     if len(weekly_titles) < 3:
         print("عدد أخبار الأسبوع غير كافٍ لإصدار مذكرة أسبوعية.")
         return None
-    weekly_prompt = f"""
-بصفتك كبير مستشاري التحليل الاستراتيجي، اكتب "مذكرة إحاطة أسبوعية شاملة" مرفوعة لمعالي وزير الدولة تلخص اتجاهات الأسبوع الماضي في دول الجنوب الأفريقي التسع بناءً على رصدنا التالي:
-
-{chr(10).join(weekly_titles[:80])}
-
-يجب أن تتضمن المذكرة الأقسام التالية بوضوح وتنسيق دبلوماسي رفيع مع استخدام الأعلام والرموز المعتمدة:
-1. 📌 الخلاصة التنفيذية للأسبوع (أهم 3 تحولات كبرى).
-2. ⚠️ رادار المخاطر الأمنية والسياسية المتصاعدة (مع تقييم مستوى الخطورة).
-3. 🔺️ خارطة الفرص الاستثمارية والاقتصادية لدولة الإمارات 🇦🇪 (المعادن الحيوية، الطاقة، الموانئ).
-4. 🔍 توصيات المتابعة للأسبوع القادم.
-"""
+    weekly_prompt = (
+        "بصفتك كبير مستشاري التحليل الاستراتيجي، اكتب 'مذكرة إحاطة أسبوعية شاملة' مرفوعة لمعالي وزير الدولة "
+        "تلخص اتجاهات الأسبوع الماضي في دول الجنوب الأفريقي التسع بناءً على رصدنا التالي:\n\n"
+        + "\n".join(weekly_titles[:80])
+        + "\n\nيجب أن تتضمن المذكرة الأقسام التالية بوضوح وتنسيق دبلوماسي رفيع مع استخدام الأعلام والرموز المعتمدة:\n"
+        "1. 📌 الخلاصة التنفيذية للأسبوع (أهم 3 تحولات كبرى).\n"
+        "2. ⚠️ رادار المخاطر الأمنية والسياسية المتصاعدة (مع تقييم مستوى الخطورة).\n"
+        "3. 🔺️ خارطة الفرص الاستثمارية والاقتصادية لدولة الإمارات 🇦🇪 (المعادن الحيوية، الطاقة، الموانئ).\n"
+        "4. 🔍 توصيات المتابعة للأسبوع القادم."
+    )
     return call_gemini_with_fallback(
         prompt=weekly_prompt,
         system_instruction="أنت مستشار استراتيجي رفيع المستوى في وزارة الخارجية الإماراتية. اكتب بلغة عربية دبلوماسية موجزة ودقيقة.",
@@ -255,7 +256,7 @@ def send_email(subject, news_list):
     msg["To"] = receiver
     style_str = "font-family: Arial, Tahoma, sans-serif; line-height: 1.7; color: #1a1a1a; direction: rtl; text-align: right;"
     box_str = "max-width: 720px; margin: auto; padding: 20px; border: 1px solid #d0d7de; border-radius: 8px; background-color: #ffffff;"
-    html_body = '<div dir="rtl" lang="ar" style="' + style_str + '"><div style="' + box_str + '">' + formatted_html + '</div></div>'
+    html_body = f'<div dir="rtl" lang="ar" style="{style_str}"><div style="{box_str}">{formatted_html}</div></div>'
     msg.attach(MIMEText(html_body, "html", "utf-8"))
     smtp_host = "smtp." + "gmail.com"
     with smtplib.SMTP_SSL(smtp_host, 465) as server:
@@ -271,7 +272,7 @@ def main():
     routine_items = []
     if articles:
         print(f"تم رصد {len(articles)} خبر جديد (إنجليزي وبرتغالي ورادار استثماري). جاري التحليل...")
-        prompt = f"حلل الأخبار التالية وصنفها بدقة إلى عاجل جداً (urgent_news) أو عادي/متوسط (routine_news) وفق القوالب المعتمدة، مع كشف أي تضارب في المصادر وترجمة الأخبار البرتغالية:\n\n" + "\n\n===\n\n".join(articles)
+        prompt = "حلل الأخبار التالية وصنفها بدقة إلى عاجل جداً (urgent_news) أو عادي/متوسط (routine_news) وفق القوالب المعتمدة، مع كشف أي تضارب في المصادر وترجمة الأخبار البرتغالية:\n\n" + "\n\n===\n\n".join(articles)
         result = call_gemini_with_fallback(prompt, dynamic_system_prompt, json_mode=True)
         urgent_items = result.get("urgent_news", [])
         routine_items = result.get("routine_news", [])
@@ -304,7 +305,6 @@ def main():
             print("تم إرسال النشرة الدورية وتفريغ قائمة الانتظار.")
         else:
             print("حان موعد النشرة الدورية ولكن لا توجد أخبار متراكمة.")
-    # التقرير الأسبوعي الشامل: يعمل كل يوم جمعة (weekday == 4) الساعة 11:00 صباحاً
     if CURRENT_WEEKDAY == 4 and CURRENT_HOUR == 11:
         weekly_report = generate_weekly_synthesis(archive_sheet)
         if weekly_report:
@@ -316,4 +316,3 @@ def main():
 
 if __name__ == "__main__":
     main()
-
