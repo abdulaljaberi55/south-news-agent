@@ -101,7 +101,7 @@ BASE_SYSTEM_PROMPT = """
   "routine_news": ["نص الخبر العادي أو المتوسط الأول بصيغة القوالب 1 أو 3 أو 4 أو 5 أو 6", "..."]
 }
 إذا لم تجد أخباراً مهمة في أي فئة، اترك قائمتها فارغة [].
-
+"""
 def connect_google_sheets():
     creds_json = json.loads(os.environ["GOOGLE_SHEETS_CREDENTIALS"])
     client = gspread.service_account_from_dict(creds_json)
