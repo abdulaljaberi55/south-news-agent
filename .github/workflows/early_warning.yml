@@ -1,0 +1,31 @@
+name: Africa Early Warning Agent
+
+on:
+  schedule:
+    # يعمل كل ساعتين على مدار 24 ساعة لرصد الأزمات والكوارث فوراً
+    - cron: '30 */2 * * *'
+  workflow_dispatch: # للتشغيل اليدوي الفوري عند التجربة
+
+jobs:
+  run-early-warning:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Set up Python
+        uses: actions/setup-python@v5
+        with:
+          python-version: '3.11'
+
+      - name: Install dependencies
+        run: pip install google-genai feedparser gspread google-auth
+
+      - name: Run Early Warning Radar
+        env:
+          UAE_NEWS_AGEN: ${{ secrets.UAE_NEWS_AGEN }}
+          GOOGLE_SHEETS_CREDENTIALS: ${{ secrets.GOOGLE_SHEETS_CREDENTIALS }}
+          SPREADSHEET_ID_SOUTH: ${{ secrets.SPREADSHEET_ID_SOUTH }}
+          EMAIL_SENDER: ${{ secrets.EMAIL_SENDER }}
+          EMAIL_APP_PASSWORD: ${{ secrets.EMAIL_APP_PASSWORD }}
+        run: python early_warning_agent.py
