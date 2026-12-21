@@ -3,7 +3,6 @@ import json
 import time
 import calendar
 import smtplib
-import urllib.parse
 from email.mime.text import MIMEText
 from email.mime.multipart import MIMEMultipart
 from datetime import datetime, timezone, timedelta
@@ -12,44 +11,30 @@ import gspread
 from google import genai
 from google.genai import types
 
-# ضبط التوقيت على توقيت الإمارات (GMT+4)
 UAE_TZ = timezone(timedelta(hours=4))
 NOW_UAE = datetime.now(UAE_TZ)
 CURRENT_HOUR = NOW_UAE.hour
-CURRENT_WEEKDAY = NOW_UAE.weekday() # 4 = يوم الجمعة (Friday)
-
-# الساعات المحددة لإرسال الأخبار العادية والمتوسطة (كل 4 ساعات بدءاً من 7 صباحاً)
+CURRENT_WEEKDAY = NOW_UAE.weekday()
 ROUTINE_HOURS = [7, 11, 15, 19, 23]
 
-# 1. خلاصات البحث الإنجليزية (السياسة والاقتصاد والأمن خلال 24 ساعة)
-EN_QUERIES = [
-    "Zimbabwe OR Zambia OR South Africa politics economy security when:1d",
-    "Botswana OR Eswatini OR Mozambique politics economy security when:1d",
-    "Mauritius OR Namibia OR Lesotho politics economy investment when:1d",
-    # 2. رادار الفرص الاستثمارية والمعادن الحيوية والموانئ والطاقة
-    "(Zimbabwe OR Zambia OR South Africa OR Botswana OR Namibia OR Mozambique) (lithium OR copper OR cobalt OR mining OR port OR renewable energy OR tender) when:1d"
-]
-
-BASE_RSS_URL = "https://news.google." + "com/rss/search?q="
-
 RSS_FEEDS = [
-    f"{BASE_RSS_URL}{urllib.parse.quote(q)}&hl=en-US&gl=US&ceid=US:en"
-    for q in EN_QUERIES
+    "https://www.dailymaverick." + "co.za/dmrss/",
+    "https://feeds.news24." + "com/articles/news24/TopStories/rss",
+    "https://allafrica." + "com/tools/headlines/rdf/southernafrica/headlines.rdf",
+    "https://clubofmozambique." + "com/feed/",
+    "https://cartamz." + "com/index.php?format=feed&type=rss",
+    "https://www.newzimbabwe." + "com/feed/",
+    "https://www.lusakatimes." + "com/feed/",
+    "https://www.namibian." + "com.na/feed/"
 ]
-
-# 3. إضافة المصدر البرتغالي لموزمبيق 🇲🇿 (أسبقية رصد تطورات كابو ديلغادو والغاز)
-PT_QUERY = "Moçambique segurança OR economia OR gás OR Cabo Delgado when:1d"
-RSS_FEEDS.append(
-    f"{BASE_RSS_URL}{urllib.parse.quote(PT_QUERY)}&hl=pt-PT&gl=PT&ceid=PT:pt"
-)
 
 TARGET_KEYWORDS = [
     "zimbabwe", "zambia", "south africa", "botswana", "eswatini", 
     "swaziland", "mozambique", "moçambique", "mauritius", "namibia", "lesotho",
     "sadc", "harare", "lusaka", "pretoria", "gaborone", "maputo", "windhoek", 
-    "mbabane", "port louis", "maseru", "cabo delgado", "lithium", "copper", "cobalt"
+    "mbabane", "port louis", "maseru", "cabo delgado", "lithium", "copper", "cobalt",
+    "ramaphosa", "mnangagwa", "hichilema", "chapo", "mining", "port", "energy", "investment"
 ]
-
 BASE_SYSTEM_PROMPT = """
 أنت كبير مستشاري التحليل الاستراتيجي والسياسي لدى مكتب وزير دولة في دولة الإمارات العربية المتحدة 🇦🇪.
 مهمتك هي تحليل الأخبار الواردة إليك عن دول الجنوب الأفريقي التسع (زيمبابوي 🇿🇼، زامبيا 🇿🇲، جنوب أفريقيا 🇿🇦، بوتسوانا 🇧🇼، إسواتيني 🇸🇿، موزمبيق 🇲🇿، موريشيوس 🇲🇺، ناميبيا 🇳🇦، ليسوتو 🇱🇸).
@@ -58,18 +43,19 @@ BASE_SYSTEM_PROMPT = """
 - الأيقونات: 🚨 (عاجل جداً)، 📌 (للإحاطة والعلم)، 🔄 (للمتابعة).
 - التفاصيل: ⭕️ (سياسي/قانوني حساس)، ⚠️ (تحذير أمني)، ■ أو ● (نقاط وتفاصيل)، 🔍 (سياق مقارن أو تنويه مصدر)، 🔺️ (تقييم جوهري/أمني/استراتيجي)، 🔹️ (تقييم سياسي/اقتصادي)، 🔗 (المصدر).
 
-القواعد التحليلية الذكية:
-1. الترجمة الدقيقة: إذا ورد الخبر باللغة البرتغالية (من موزمبيق 🇲🇿)، ترجمه وصغه بلغة عربية دبلوماسية رصينة.
-2. كشف التضارب وتعدد المصادر: قارن الأخبار المتشابهة؛ إذا كان الحدث الحساس أو الأمني منقولاً عن مصدر إعلامي واحد فقط دون تأكيد رسمي، أضف سطراً يبدأ بـ: `🔍 تنويه: الخبر منقول عن مصدر واحد ولم يصدر تأكيد رسمي حتى الآن.`
-3. رادار الفرص الإماراتية 🇦🇪: عند رصد مناقصة كبرى، اكتشاف معادن حيوية (ليثيوم، نحاس، كوبالت، ألماس)، أو مشاريع موانئ وطاقة متجددة، صنفها ضمن القالب 4 (لطلب التوجيه) أو القالب 3 (للإحاطة) مع إبراز الفرصة للإمارات.
+القواعد التحليلية واللغوية الصارمة:
+1. دقة التواريخ: اعتمد حصراً على حقل `Original_Published_Date` المرفق مع كل خبر. يُمنع منعاً باتاً اختلاق تاريخ أو نسب خبر قديم لتاريخ اليوم.
+2. الترجمة والتدقيق الإملائي: ترجم الأخبار الإنجليزية والبرتغالية بلغة عربية دبلوماسية رصينة وخالية تماماً من الأخطاء الإملائية أو تكرار الحروف.
+3. كشف التضارب وتعدد المصادر: إذا كان الحدث الحساس أو الأمني منقولاً عن مصدر إعلامي واحد فقط دون تأكيد رسمي، أضف سطراً يبدأ بـ: `🔍 تنويه: الخبر منقول عن مصدر واحد ولم يصدر تأكيد رسمي حتى الآن.`
+4. رادار الفرص الإماراتية 🇦🇪: عند رصد مناقصة كبرى، اكتشاف معادن حيوية (ليثيوم، نحاس، كوبالت، ألماس)، أو مشاريع موانئ وطاقة متجددة، صنفها ضمن القالب 4 (لطلب التوجيه) أو القالب 3 (للإحاطة) مع إبراز الفرصة للإمارات.
 
 القوالب الستة الإلزامية (اختر قالباً واحداً فقط لكل خبر ذي أهمية استراتيجية، وتجاهل الأخبار الرياضية أو الفنية أو غير المهمة):
 
 1. خبر للنشر في مجموعة الأخبار:
 [علم الدولة] [اسم الدولة] | [عنوان الخبر]
-[رمز الحساسية ⭕️/⚠️/■] [ملخص الخبر في سطرين كحد أقصى - حوالي 20 كلمة] ([تاريخ الخبر]).
+[رمز الحساسية ⭕️/⚠️/■] [ملخص الخبر في سطرين كحد أقصى - حوالي 20 كلمة] ([تاريخ الخبر الفعلي]).
 🔹️ التقييم: [قراءة تحليلية موجزة في سطرين توضح دلالات الخبر وتداعياته السياسية أو الاقتصادية أو الأمنية].
-🔗 المصدر: [الجهة أو الرابط]
+🔗 المصدر: [اسم الصحيفة]
 الأهمية للإمارات 🇦🇪: [جملة مختصرة عند الحاجة]
 
 2. عاجل جداً:
@@ -77,34 +63,34 @@ BASE_SYSTEM_PROMPT = """
 ⚠️ [الحدث المؤكد ووقت وقوعه أو صدور البيان].
 🔺️ التقييم والأثر المباشر: [تقييم استخباراتي/استراتيجي عاجل للحدث وتداعياته المباشرة].
 المطلوب الآن: [الإجراء أو القرار، إن وجد]
-🔗 المصدر: [الجهة أو الرابط]
+🔗 المصدر: [اسم الصحيفة]
 🔺️ أتابع الموضوع وأرفع لكم أي مستجد فوراً.
 
 3. للإحاطة والعلم:
 📌 [عنوان الخبر] | [علم الدولة] [اسم الدولة]
-⭕️ [خلاصة التطور وتاريخه، مع إضافة 🔍 للسياق المقارن عند الحاجة].
+⭕️ [خلاصة التطور وتاريخه الفعلي، مع إضافة 🔍 للسياق المقارن عند الحاجة].
 🔹️ التقييم: [تقييم استراتيجي يوضح أبعاد التطور واحتمالاته المستقبلية].
 الأهمية: [لماذا يهم الإمارات 🇦🇪 أو ملف القسم؟] لا يتطلب الموضوع توجيهاً حالياً، وسنواصل متابعة [الخطوة أو الأثر المرتقب].
-🔗 المصدر: [الجهة أو الرابط]
+🔗 المصدر: [اسم الصحيفة]
 
 4. لطلب التوجيه:
 سيدي، أرفع لمعاليكم للتوجيه بشأن [الموضوع] في [علم الدولة] [اسم الدولة].
-■ الخلفية والتطور: [الوقائع المؤكدة وتاريخها]
+■ الخلفية والتطور: [الوقائع المؤكدة وتاريخها الفعلي]
 🔹️ التقييم: [تقييم الجدوى، المخاطر، والفرص الاستراتيجية].
 🔺️ الأثر على الإمارات 🇦🇪: [الأثر أو الفرصة الاستثمارية]
 ■ الإجراء المقترح: [الإجراء المقترح وسببه]
 المطلوب: التوجيه بشأن [القرار المحدد] قبل [الموعد، إن وجد].
-🔗 المصدر: [الجهة أو المرجع]
+🔗 المصدر: [اسم الصحيفة]
 
 5. للرفع إلى معالي الوزير:
 سيدي، أرفع لمعاليكم موجزاً بشأن [الموضوع] في [علم الدولة] [اسم الدولة]:
-■ التطور: [آخر مستجد وتاريخه]
+■ التطور: [آخر مستجد وتاريخه الفعلي]
 🔍 موقف الجهات المعنية: [الرد أو الوضع الحالي]
 🔹️ التقييم الاستراتيجي: [تحليل عميق لموازين القوى والسيناريوهات المحتملة].
 🔺️ الأثر أو الأهمية للإمارات 🇦🇪: [التداعيات]
 ■ الإجراء الجاري: [ما تم وما يجري استكماله]
 المطلوب من معالي الوزير: [للعلم / التوجيه / الاعتماد] بشأن [المسألة]
-🔗 المصدر أو المرجع: [الجهة أو الرابط]
+🔗 المصدر أو المرجع: [اسم الصحيفة]
 
 6. للمتابعة:
 🔄 متابعةً للموضوع المرفوع بتاريخ [التاريخ] بشأن [علم الدولة] [اسم الدولة]،
@@ -112,7 +98,7 @@ BASE_SYSTEM_PROMPT = """
 ■ الحالة الحالية: [الوضع] | تم: [الإجراء المنفذ] | المتبقي: [الخطوة والجهة المعنية] | الموعد المتوقع: [التاريخ أو المدة]
 🔺️ التقييم: [تقييم مسار الملف وهل يسير لصالحنا أم يتطلب تدخلاً].
 المطلوب الآن: [توجيه أو إجراء، أو لا يوجد]
-🔗 المصدر أو المرجع: [الجهة أو المراسلة]
+🔗 المصدر أو المرجع: [اسم الصحيفة]
 
 تعليمات الإخراج الصارمة:
 يجب أن تكون إجابتك بصيغة JSON حصراً بهذا الشكل:
@@ -164,26 +150,41 @@ def fetch_new_articles(archive_sheet):
     rows_to_add = []
     now_str = NOW_UAE.strftime("%Y-%m-%d %H:%M")
     current_unix_time = time.time()
+    old_years = ["2020", "2021", "2022", "2023", "2024", "2025"]
+    user_agent = "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/120.0.0.0 Safari/537.36"
+
     for url in RSS_FEEDS:
-        feed = feedparser.parse(url)
-        for entry in feed.entries[:10]:
-            link = entry.get("link", "")
-            title = entry.get("title", "")
-            summary = entry.get("summary", "")
-            source_name = entry.get("source", {}).get("title", "Google News")
-            if not link or link in existing_links:
-                continue
-            published_parsed = entry.get("published_parsed")
-            if published_parsed:
-                article_unix_time = calendar.timegm(published_parsed)
-                if (current_unix_time - article_unix_time) > 86400:
+        try:
+            feed = feedparser.parse(url, agent=user_agent)
+            feed_source = feed.feed.get("title", url.split("/")[2])
+            for entry in feed.entries[:12]:
+                link = entry.get("link", "")
+                title = entry.get("title", "")
+                summary = entry.get("summary", "")
+
+                if not link or link in existing_links:
                     continue
-            content_lower = (title + " " + summary).lower()
-            if any(kw in content_lower for kw in TARGET_KEYWORDS):
-                pub_date = entry.get("published", now_str)
-                new_articles.append(f"Title: {title}\nPublished: {pub_date}\nSummary: {summary}\nLink: {link}\nSource: {source_name}")
-                existing_links.add(link)
-                rows_to_add.append([link, title, now_str])
+                if any(yr in (title + " " + summary) for yr in old_years):
+                    continue
+
+                published_parsed = entry.get("published_parsed")
+                if published_parsed:
+                    article_unix_time = calendar.timegm(published_parsed)
+                    if (current_unix_time - article_unix_time) > 86400:
+                        continue
+                else:
+                    continue
+
+                content_lower = (title + " " + summary).lower()
+                if any(kw in content_lower for kw in TARGET_KEYWORDS):
+                    pub_date = entry.get("published", now_str)
+                    new_articles.append(f"Title: {title}\nOriginal_Published_Date: {pub_date}\nSummary: {summary}\nSource: {feed_source}")
+                    existing_links.add(link)
+                    rows_to_add.append([link, title, now_str])
+        except Exception as e:
+            print(f"تعذر قراءة المصدر {url}: {e}")
+            continue
+
     return new_articles[:20], rows_to_add[:20]
 
 def call_gemini_with_fallback(prompt, system_instruction, json_mode=True):
@@ -209,7 +210,6 @@ def call_gemini_with_fallback(prompt, system_instruction, json_mode=True):
             print("انتظار 15 ثانية قبل إعادة المحاولة لتجاوز ضغط السيرفرات...")
             time.sleep(15)
     raise RuntimeError("خوادم Gemini تشهد ضغطاً مؤقتاً، سيعيد الوكيل المحاولة تلقائياً في الساعة القادمة.")
-
 def generate_weekly_synthesis(archive_sheet):
     print("بدء إعداد المذكرة التحليلية الأسبوعية الشاملة...")
     records = archive_sheet.get_all_values()
@@ -266,20 +266,20 @@ def send_email(subject, news_list):
 def main():
     print(f"بدء التشغيل - توقيت الإمارات: {NOW_UAE.strftime('%Y-%m-%d %H:%M')}")
     archive_sheet, pending_sheet, learning_sheet = connect_google_sheets()
-    dynamic_system_prompt = build_dynamic_prompt(learning_sheet)
+    dynamic_prompt = build_dynamic_prompt(learning_sheet)
     articles, rows_to_add = fetch_new_articles(archive_sheet)
     urgent_items = []
     routine_items = []
     if articles:
-        print(f"تم رصد {len(articles)} خبر جديد (إنجليزي وبرتغالي ورادار استثماري). جاري التحليل...")
-        prompt = "حلل الأخبار التالية وصنفها بدقة إلى عاجل جداً (urgent_news) أو عادي/متوسط (routine_news) وفق القوالب المعتمدة، مع كشف أي تضارب في المصادر وترجمة الأخبار البرتغالية:\n\n" + "\n\n===\n\n".join(articles)
-        result = call_gemini_with_fallback(prompt, dynamic_system_prompt, json_mode=True)
+        print(f"تم رصد {len(articles)} خبر مباشر حديث خلال آخر 24 ساعة. جاري التحليل...")
+        prompt = "حلل الأخبار التالية المستخرجة مباشرة من الصحف الرسمية خلال آخر 24 ساعة وصنفها بدقة إلى عاجل جداً (urgent_news) أو عادي/متوسط (routine_news) وفق القوالب المعتمدة:\n\n" + "\n\n===\n\n".join(articles)
+        result = call_gemini_with_fallback(prompt, dynamic_prompt, json_mode=True)
         urgent_items = result.get("urgent_news", [])
         routine_items = result.get("routine_news", [])
         if rows_to_add:
             archive_sheet.append_rows(rows_to_add)
     else:
-        print("لم يتم العثور على أخبار جديدة خلال آخر 24 ساعة.")
+        print("لم يتم العثور على أخبار جديدة في خلاصات الصحف المباشرة خلال آخر 24 ساعة.")
     if urgent_items:
         print(f"يوجد {len(urgent_items)} خبر عاجل! جاري الإرسال الفوري...")
         send_email(
