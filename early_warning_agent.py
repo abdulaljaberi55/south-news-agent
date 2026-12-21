@@ -17,7 +17,6 @@ NOW_UAE = datetime.now(UAE_TZ)
 
 BASE_RSS = "https://news.google." + "com/rss/search?q="
 
-# مصادر الرصد الفوري متعددة اللغات (آخر 6 ساعات فقط - تم حذف الكلمات الأرشيفية المسببة للضوضاء)
 EWS_FEEDS = [
     "https://allafrica." + "com/tools/headlines/rdf/latest/headlines.rdf",
     BASE_RSS + urllib.parse.quote("Africa (coup OR attack OR clashes OR bombing OR kidnapping OR curfew OR state of emergency) when:6h") + "&hl=en-US&gl=US&ceid=US:en",
@@ -28,7 +27,6 @@ EWS_FEEDS = [
     BASE_RSS + urllib.parse.quote("(السودان OR الصومال OR إثيوبيا OR ليبيا OR تونس OR مصر OR جيبوتي OR موريتانيا) (انقلاب OR اشتباكات OR طوارئ OR إغلاق مطار OR فيضانات OR تحذير) when:6h") + "&hl=ar&gl=AE&ceid=AE:ar"
 ]
 
-# فلتر الكلمات المفتاحية الصارم للأحداث الميدانية الطارئة فقط
 STRICT_EMERGENCY_KEYWORDS = [
     "coup", "attack", "clashes", "bombing", "explosion", "militia", "kidnapping", "curfew", "emergency",
     "protest", "riot", "airport", "airspace", "border", "shutdown", "travel warning", "evacuation",
@@ -37,7 +35,6 @@ STRICT_EMERGENCY_KEYWORDS = [
     "انقلاب", "اشتباكات", "هجوم", "طوارئ", "إغلاق", "فيضانات", "تحذير", "حظر", "زلزال", "إعصار", "وباء"
 ]
 
-# حظر المواقع الثانوية والصحف التي تعيد نشر الأرشيف القديم
 BLOCKED_SOURCES = [
     "washington post", "new york times", "business news nigeria", "tovima", "everythinggp", "voice of nigeria"
 ]
@@ -56,7 +53,7 @@ EWS_SYSTEM_PROMPT = """
 # مستويات الإنذار المعتمدة (اختر مستوى واحداً فقط لكل بطاقة):
 - 🔴 مستوى أحمر (طوارئ قصوى): انقلاب عسكري، هجوم إرهابي واسع، اشتباكات داخل العاصمة، إغلاق المجال الجوي، أو كارثة طبيعية مدمرة.
 - 🟠 مستوى برتقالي (خطر مرتفع): اشتباكات في محيط المدن، إغلاق جزئي للطرق/المطارات، إعلان تفشي وباء جديد، هجوم سيبراني حكومي، أو تحذير سفر عاجل من سفارات كبرى.
-- 🟡 مستوى أصفر (تنبيه مبكر): تصاعد توترات سياسية، دعوات لاحتجاجات واسعة وشيكة، أو ظواهر جوية تستدعي الحذر.
+- 🟡 مستوى أصفر (تنبيه مبكر): تصاعد توترات سياسية، دعوات لاحتجاجات واسعة وشيكة، أو تحذيرات الأرصاد الجوية من عواصف وأمطار.
 
 # القالب الإلزامي لبطاقة الإنذار المبكر:
 [رمز مستوى الإنذار واحد فقط: 🔴 أو 🟠 أو 🟡] [نوع الخطر] | [علم الدولة] [اسم الدولة] – [المدينة أو الإقليم]
@@ -67,20 +64,22 @@ EWS_SYSTEM_PROMPT = """
 
 # قواعد صارمة جداً:
 - تجاهل تماماً أي خبر يتحدث عن "مراكز علاج إيبولا في شرق الكونغو" لأنه أرشيف قديم من عام 2019 يُعاد تدويره آلياً.
-- تجاهل تقارير المنظمات الإنسانية الدورية حول "انعدام الأمن الغذائي" أو "سوء التغذية" أو "نداءات التمويل الإغاثي"؛ لأن الوكيل مخصص حصراً للأحداث المفاجئة والطارئة.
-- يُمنع منعاً باتاً دمج خبرين أو مصدرين مختلفين في بطاقة إنذار واحدة. كل بطاقة تعبر عن حدث واحد محدد فقط.
+- تجاهل تقارير المنظمات الإنسانية الدورية حول "انعدام الأمن الغذائي" أو "سوء التغذية".
+- لا ترفع التوترات الحدودية أو التحليلات السياسية إلى مستوى إنذار ما لم يذكر النص وقوع اشتباكات مسلحة فعلية اليوم.
+- يُمنع منعاً باتاً دمج خبرين أو مصدرين مختلفين في بطاقة إنذار واحدة.
 - لا تكتب تاريخ اليوم في متن الخبر إلا إذا كان مذكوراً حرفياً في نص الخبر الأصلي.
-- اختر رمز مستوى إنذار واحداً فقط في بداية البطاقة (لا تدمج رمزين معاً).
-- دقق النص لغوياً وإملائياً لمنع أي أخطاء مطبعية أو خلط حروف إنجليزية داخل الكلمات العربية.
-- إذا كان الحدث خارج القارة الأفريقية تماماً، تجاهله.
-- يجب أن تكون مخرجاتك بصيغة JSON حصراً بهذا الشكل:
-{
-  "alerts": [
-    "نص بطاقة الإنذار الأولى كاملة...",
-    "نص بطاقة الإنذار الثانية كاملة..."
-  ]
-}
-إذا لم ترصد أي خطر جديد يستدعي المستوى الأصفر أو البرتقالي أو الأحمر، أرجع قائمة فارغة: {"alerts": []}
+- اختر رمز مستوى إنذار واحداً فقط في بداية البطاقة.
+- يجب أن تكون مخرجاتك بصيغة JSON حصراً: {"alerts": ["..."]} أو {"alerts": []}.
+"""
+
+CRITIC_SYSTEM_PROMPT = """
+أنت "مدقق الجودة الاستخباراتية" في غرفة العمليات. مهمتك مراجعة مسودة بطاقات الإنذار المبكر ومقارنتها بالنصوص الإخبارية الأصلية المرفقة لمنع التضخيم والهلوسة والإنذارات الكاذبة.
+
+قواعد التدقيق الصارمة:
+1. الحذف الفوري: احذف أي بطاقة إذا كان النص الأصلي مجرد تحليل سياسي، مخاوف، توترات حدودية قديمة (مثل الفشقة)، أو تقرير إنساني دوري دون وقوع حدث ميداني جديد ومؤكد اليوم.
+2. خفض التصعيد المبالغ فيه: إذا كانت البطاقة تحمل الرمز 🔴 (أحمر) أو 🟠 (برتقالي) ولكن الحدث لا يرقى لطوارئ قصوى (مثل تحذيرات الأرصاد الجوية المعتادة من عواصف وأمطار)، عدّل الرمز في بداية البطاقة إلى 🟡 (أصفر).
+3. التدقيق الزمني واللغوي: احذف أي تاريخ غير مذكور في النص الأصلي، وصحح أي أخطاء إملائية، وتأكد من وجود رمز مستوى إنذار واحد فقط في بداية كل بطاقة.
+4. أرجع النتيجة النهائية المعتمدة بصيغة JSON حصراً: {"verified_alerts": ["..."]} (أو قائمة فارغة [] إذا لم ينجح أي تنبيه في اجتياز التدقيق).
 """
 def connect_ews_sheets():
     creds_json = json.loads(os.environ["GOOGLE_SHEETS_CREDENTIALS"])
@@ -146,7 +145,6 @@ def fetch_ews_articles(archive_sheet):
                     continue
 
                 content_lower = (title + " " + summary).lower()
-                # استبعاد المواقع الثانوية والأرشيفية وأرشيف إيبولا الكونغو
                 if any(src in (source_name + " " + content_lower) for src in BLOCKED_SOURCES):
                     continue
                 if "ebola" in content_lower and "congo" in content_lower:
@@ -172,21 +170,17 @@ def fetch_ews_articles(archive_sheet):
             continue
 
     return new_articles[:20], rows_to_add[:20]
-
-def analyze_ews_with_gemini(articles, dynamic_prompt):
+def call_gemini_json(prompt, system_instruction):
     client = genai.Client(api_key=os.environ["UAE_NEWS_AGEN"].strip())
-    combined_text = "\n\n===\n\n".join(articles)
-    prompt = f"افحص البلاغات الميدانية التالية في أفريقيا (آخر 6 ساعات) واستخرج فقط الأحداث الطارئة المفاجئة المؤكدة التي تستدعي إنذاراً مبكراً (أحمر 🔴، برتقالي 🟠، أصفر 🟡) دون دمج الأخبار:\n\n{combined_text}"
     models_to_try = ["gemini-3.5-flash-lite", "gemini-3.5-flash"]
     for attempt in range(2):
         for model_name in models_to_try:
             try:
-                print(f"المحاولة {attempt + 1}: جاري فحص المخاطر باستخدام {model_name}...")
                 response = client.models.generate_content(
                     model=model_name,
                     contents=prompt,
                     config=types.GenerateContentConfig(
-                        system_instruction=dynamic_prompt,
+                        system_instruction=system_instruction,
                         temperature=0.1,
                         response_mime_type="application/json"
                     )
@@ -198,6 +192,18 @@ def analyze_ews_with_gemini(articles, dynamic_prompt):
         if attempt == 0:
             time.sleep(15)
     raise RuntimeError("خوادم Gemini مشغولة حالياً، سيتم إعادة الفحص في الدورة القادمة.")
+
+def verify_alerts_self_critique(draft_alerts, original_articles):
+    if not draft_alerts:
+        return []
+    print(f"بدء التحقق المزدوج (Self-Critique) لتدقيق {len(draft_alerts)} بطاقة إنذار قبل الإرسال...")
+    critique_prompt = (
+        "راجع مسودة بطاقات الإنذار التالية وقارنها بالنصوص الأصلية المرفقة، واحذف أي بطاقة مبالغ فيها أو غير مؤكدة ميدانياً أو عدّل مستوى خطورتها:\n\n"
+        "### مسودة بطاقات الإنذار:\n" + "\n---\n".join(draft_alerts) + "\n\n"
+        "### النصوص الإخبارية الأصلية:\n" + "\n===\n".join(original_articles)
+    )
+    result = call_gemini_json(critique_prompt, CRITIC_SYSTEM_PROMPT)
+    return result.get("verified_alerts", [])
 
 def send_ews_email(alerts_list):
     sender = os.environ["EMAIL_SENDER"].strip()
@@ -239,19 +245,24 @@ def main():
     if not articles:
         print("لا توجد تحركات أو بلاغات طارئة جديدة خلال آخر 6 ساعات.")
         return
-    print(f"تم رصد {len(articles)} بلاغ طارئ مطابق للفلتر الصارم. جاري التقييم ومنع التكرار الموضوعي...")
-    result = analyze_ews_with_gemini(articles, dynamic_prompt)
-    alerts = result.get("alerts", [])
+    print(f"تم رصد {len(articles)} بلاغ طارئ مطابق للفلتر الصارم. جاري التحليل الأولي...")
+    initial_prompt = f"افحص البلاغات الميدانية التالية في أفريقيا (آخر 6 ساعات) واستخرج فقط الأحداث الطارئة المفاجئة المؤكدة التي تستدعي إنذاراً مبكراً:\n\n" + "\n\n===\n\n".join(articles)
+    result = call_gemini_json(initial_prompt, dynamic_prompt)
+    draft_alerts = result.get("alerts", [])
+    
     if rows_to_add:
         archive_sheet.append_rows(rows_to_add)
-    if alerts:
-        print(f"تم تفعيل {len(alerts)} بطاقة إنذار جديدة! جاري الإرسال الفوري...")
-        send_ews_email(alerts)
+        
+    verified_alerts = verify_alerts_self_critique(draft_alerts, articles)
+    
+    if verified_alerts:
+        print(f"اجتازت {len(verified_alerts)} بطاقة إنذار التدقيق المزدوج! جاري الإرسال الفوري...")
+        send_ews_email(verified_alerts)
         now_str = NOW_UAE.strftime("%Y-%m-%d %H:%M")
-        sent_sheet.append_rows([[now_str, alert[:250]] for alert in alerts])
-        print("تم إرسال التنبيه وحفظه في سجل منع التكرار الموضوعي!")
+        sent_sheet.append_rows([[now_str, alert[:250]] for alert in verified_alerts])
+        print("تم إرسال التنبيه المعتمد وحفظه في سجل منع التكرار!")
     else:
-        print("الوضع مستقر أو الأحداث المرصودة مكررة موضوعياً لما تم إرساله سابقاً.")
+        print("الوضع مستقر: لم تجتز أي بلاغات معايير التدقيق المزدوج.")
 
 if __name__ == "__main__":
     main()
