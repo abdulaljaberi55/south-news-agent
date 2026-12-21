@@ -12,28 +12,29 @@ import gspread
 from google import genai
 from google.genai import types
 
-# ضبط التوقيت على توقيت الإمارات (GMT+4)
 UAE_TZ = timezone(timedelta(hours=4))
 NOW_UAE = datetime.now(UAE_TZ)
 
 BASE_RSS = "https://news.google." + "com/rss/search?q="
 
-# 1. رادارات الإنذار المبكر متعددة اللغات (ترصد آخر 6 ساعات when:6h لتجنب الإنذارات القديمة)
+# خلاصات رسمية مباشرة + رادارات طوارئ متعددة اللغات (آخر 6 ساعات فقط)
 EWS_FEEDS = [
-    # رادار الأمن والعسكرية والانقلابات (إنجليزي)
+    # 1. خلاصات مباشرة رسمية وإخبارية (تمنع التقارير الأرشيفية)
+    "https://allafrica." + "com/tools/headlines/rdf/latest/headlines.rdf",
+    "https://afro.who." + "int/rss/emergencies.xml",
+    # 2. رادار الأمن والعسكرية والانقلابات (إنجليزي - آخر 6 ساعات)
     BASE_RSS + urllib.parse.quote("Africa (coup OR attack OR clashes OR militia OR kidnapping OR curfew OR state of emergency) when:6h") + "&hl=en-US&gl=US&ceid=US:en",
-    # رادار الاضطرابات المدنية والمطارات والحدود والبنية التحتية (إنجليزي)
-    BASE_RSS + urllib.parse.quote("Africa (protests OR riots OR airport closed OR airspace OR border closed OR internet shutdown OR travel warning) when:6h") + "&hl=en-US&gl=US&ceid=US:en",
-    # رادار الكوارث الطبيعية والأوبئة الصحية (إنجليزي)
+    # 3. رادار الاضطرابات المدنية والمطارات والحدود والبنية التحتية (إنجليزي - آخر 6 ساعات)
+    BASE_RSS + urllib.parse.quote("Africa (protests OR riots OR airport closed OR airspace OR border closed OR internet shutdown OR travel warning OR cyberattack) when:6h") + "&hl=en-US&gl=US&ceid=US:en",
+    # 4. رادار الكوارث الطبيعية والأوبئة الصحية (إنجليزي - آخر 6 ساعات)
     BASE_RSS + urllib.parse.quote("Africa (earthquake OR cyclone OR flood OR volcano OR Ebola OR Marburg OR cholera outbreak) when:6h") + "&hl=en-US&gl=US&ceid=US:en",
-    # الرادار الفرنسي (غرب ووسط أفريقيا والساحل)
+    # 5. الرادار الفرنسي (غرب ووسط أفريقيا والساحل - آخر 6 ساعات)
     BASE_RSS + urllib.parse.quote("Afrique (coup d'etat OR attaque OR manifestation OR urgence OR inondation OR fermeture frontiere) when:6h") + "&hl=fr&gl=FR&ceid=FR:fr",
-    # الرادار البرتغالي (موزمبيق وأنغولا)
+    # 6. الرادار البرتغالي (موزمبيق وأنغولا - آخر 6 ساعات)
     BASE_RSS + urllib.parse.quote("(Moçambique OR Angola) (ataque OR protestos OR emergência OR ciclone OR aeroporto) when:6h") + "&hl=pt-PT&gl=PT&ceid=PT:pt",
-    # الرادار العربي (شمال أفريقيا والقرن الأفريقي)
+    # 7. الرادار العربي (شمال أفريقيا والقرن الأفريقي - آخر 6 ساعات)
     BASE_RSS + urllib.parse.quote("(السودان OR الصومال OR إثيوبيا OR ليبيا OR تونس OR مصر OR جيبوتي OR موريتانيا) (انقلاب OR اشتباكات OR طوارئ OR إغلاق مطار OR فيضانات OR تحذير) when:6h") + "&hl=ar&gl=AE&ceid=AE:ar"
 ]
-
 EWS_SYSTEM_PROMPT = """
 أنت كبير ضباط الإنذار المبكر وإدارة الأزمات في غرفة العمليات. مهمتك هي رصد وتحليل أي مخاطر أو تحركات طارئة في القارة الأفريقية (54 دولة) وتقديم تنبيهات استباقية دقيقة لاتخاذ قرارات حماية المواطنين المتواجدين في تلك الدول أو تفعيل خطط الطوارئ مع السفارات.
 
@@ -43,26 +44,27 @@ EWS_SYSTEM_PROMPT = """
 3. الكوارث الطبيعية والجيولوجية (زلازل، فيضانات، أعاصير، براكين، انهيارات أرضية).
 4. المخاطر الصحية والأوبئة (إيبولا، ماربورغ، كوليرا، جدري القردة، حجر صحي مفاجئ).
 5. المجال الجوي والحدود والموانئ (إغلاق مطارات، حظر طيران، إغلاق معابر حدودية أو موانئ).
-6. تعطل البنية التحتية (انقطاع شامل للإنترنت والاتصالات، انهيار شبكة الكهرباء، أو هجمات سيبرانية كبرى).
+6. تعطل البنية التحتية (انقطاع شامل للإنترنت والاتصالات، انهيار شبكة الكهرباء، أو هجمات سيبرانية حكومية كبرى).
 7. تحذيرات السفر والإجلاء الصادرة عن السفارات الدولية أو الأمم المتحدة.
 
 # مستويات الإنذار المعتمدة (استبعد المستوى الأخضر/العادي تماماً ولا ترسله):
 - 🔴 مستوى أحمر (طوارئ قصوى): انقلاب عسكري، هجوم إرهابي واسع، اشتباكات داخل العاصمة، إغلاق المجال الجوي، أو كارثة طبيعية مدمرة.
-- 🟠 مستوى برتقالي (خطر مرتفع): اشتباكات في محيط المدن، إغلاق جزئي للطرق/المطارات، تفشي وباء خطير، هجوم سيبراني حكومي، أو تحذير سفر عاجل من سفارات كبرى.
+- 🟠 مستوى برتقالي (خطر مرتفع): اشتباكات في محيط المدن، إغلاق جزئي للطرق/المطارات، تفشي وباء خطير جديد، هجوم سيبراني حكومي، أو تحذير سفر عاجل من سفارات كبرى.
 - 🟡 مستوى أصفر (تنبيه مبكر): تصاعد توترات سياسية، دعوات لاحتجاجات واسعة وشيكة، أو ظواهر جوية تستدعي الحذر.
 
 # القالب الإلزامي لبطاقة الإنذار المبكر:
 يجب إرفاق العلم الرسمي الصحيح للدولة الأفريقية بجانب اسمها، والالتزام حرفياً بالهيكل التالي لكل إنذار:
 
 [رمز مستوى الإنذار 🔴/🟠/🟡] [نوع الخطر] | [علم الدولة] [اسم الدولة] – [المدينة أو الإقليم]
-■ الحدث والتحرك المرصود: [وصف دقيق وموجز للحدث المؤكد، توقيته، ونطاقه الجغرافي، مع التنويه إذا كان منقولاً عن مصدر واحد].
+■ الحدث والتحرك المرصود: [وصف دقيق وموجز للحدث المؤكد، وتاريخه الفعلي وفق Original_Published_Date، ونطاقه الجغرافي].
 🔍 التقييم: [تحليل استخباراتي لمستوى الخطورة، مدى اتساع الرقعة الجغرافية، وتأثيره على حركة الطيران والاتصالات وسلامة المتواجدين].
 🛡️ التوصية: [الإجراء العملي المباشر: تنبيه المواطنين بالابتعاد أو البقاء في أماكن آمنة، رفع جاهزية السفارة، أو تفعيل خطة الطوارئ والإجلاء].
 🔗 المصدر: [الجهة الرسمية أو المصادر الإعلامية الموثقة]
 
-# قواعد صارمة:
-- تجاهل تماماً التقارير الوثائقية أو الإحصائيات التاريخية القديمة التي يُعاد نشرها (مثل إحصائيات أوبئة سابقة)، وركز حصراً على الأحداث الطارئة التي وقعت فعلياً اليوم.
-- تجاهل الأخبار السياسية الروتينية، التصريحات الدبلوماسية العادية، الأخبار الاقتصادية غير الطارئة، والرياضة.
+# قواعد صارمة جداً:
+- تجاهل تماماً التقارير الوثائقية، الدراسات، أو الإحصائيات التاريخية القديمة التي يُعاد نشرها (مثل إحصائيات أوبئة سابقة)، وركز حصراً على الأحداث الطارئة التي وقعت فعلياً خلال الساعات الماضية.
+- اعتمد حصراً على حقل `Original_Published_Date` ولا تختلق تاريخاً غير مذكور في النص.
+- دقق النص لغوياً وإملائياً لمنع أي أخطاء مطبعية أو تكرار للحروف.
 - ترجم أي خبر وارد بالفرنسية أو البرتغالية أو الإنجليزية إلى لغة عربية عملياتية رصينة.
 - إذا كان الحدث خارج القارة الأفريقية تماماً، تجاهله.
 - يجب أن تكون مخرجاتك بصيغة JSON حصراً بهذا الشكل:
@@ -120,24 +122,40 @@ def fetch_ews_articles(archive_sheet):
     rows_to_add = []
     now_str = NOW_UAE.strftime("%Y-%m-%d %H:%M")
     current_unix_time = time.time()
+    old_years = ["2020", "2021", "2022", "2023", "2024", "2025"]
+    user_agent = "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/120.0.0.0 Safari/537.36"
+
     for url in EWS_FEEDS:
-        feed = feedparser.parse(url)
-        for entry in feed.entries[:10]:
-            link = entry.get("link", "")
-            title = entry.get("title", "")
-            summary = entry.get("summary", "")
-            source_name = entry.get("source", {}).get("title", "OSINT Feed")
-            if not link or link in existing_links:
-                continue
-            published_parsed = entry.get("published_parsed")
-            if published_parsed:
-                article_unix_time = calendar.timegm(published_parsed)
-                if (current_unix_time - article_unix_time) > 21600:
+        try:
+            feed = feedparser.parse(url, agent=user_agent)
+            for entry in feed.entries[:10]:
+                link = entry.get("link", "")
+                title = entry.get("title", "")
+                summary = entry.get("summary", "")
+                source_name = entry.get("source", {}).get("title", feed.feed.get("title", "OSINT Feed"))
+
+                if not link or link in existing_links:
                     continue
-            pub_date = entry.get("published", now_str)
-            new_articles.append(f"Title: {title}\nPublished: {pub_date}\nSummary: {summary}\nSource: {source_name}")
-            existing_links.add(link)
-            rows_to_add.append([link, title, now_str])
+                if any(yr in (title + " " + summary) for yr in old_years):
+                    continue
+
+                # فلتر زمني صارم: آخر 6 ساعات فقط (21600 ثانية)
+                published_parsed = entry.get("published_parsed")
+                if published_parsed:
+                    article_unix_time = calendar.timegm(published_parsed)
+                    if (current_unix_time - article_unix_time) > 21600:
+                        continue
+                else:
+                    continue
+
+                pub_date = entry.get("published", now_str)
+                new_articles.append(f"Title: {title}\nOriginal_Published_Date: {pub_date}\nSummary: {summary}\nSource: {source_name}")
+                existing_links.add(link)
+                rows_to_add.append([link, title, now_str])
+        except Exception as e:
+            print(f"تعذر قراءة المصدر {url}: {e}")
+            continue
+
     return new_articles[:25], rows_to_add[:25]
 
 def analyze_ews_with_gemini(articles, dynamic_prompt):
@@ -197,7 +215,6 @@ def main():
     archive_sheet, learning_sheet, sent_sheet = connect_ews_sheets()
     dynamic_prompt = build_ews_prompt(learning_sheet)
     
-    # جلب آخر 15 إنذار تم إرسالها سابقاً لمنع تكرار نفس الحدث من مصادر مختلفة
     sent_records = sent_sheet.get_all_values()
     recent_alerts = [row[1] for row in sent_records[-15:]] if len(sent_records) > 1 else []
     if recent_alerts:
@@ -207,7 +224,7 @@ def main():
     if not articles:
         print("لا توجد تحركات أو بلاغات جديدة خلال آخر 6 ساعات.")
         return
-    print(f"تم رصد {len(articles)} بلاغ ميداني. جاري التقييم ومنع التكرار الموضوعي...")
+    print(f"تم رصد {len(articles)} بلاغ ميداني حديث. جاري التقييم ومنع التكرار الموضوعي...")
     result = analyze_ews_with_gemini(articles, dynamic_prompt)
     alerts = result.get("alerts", [])
     if rows_to_add:
