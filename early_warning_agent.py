@@ -17,40 +17,45 @@ NOW_UAE = datetime.now(UAE_TZ)
 
 BASE_RSS = "https://news.google." + "com/rss/search?q="
 
-# مصادر الرصد الفوري متعددة اللغات (آخر 6 ساعات فقط)
+# مصادر الرصد الفوري متعددة اللغات (آخر 6 ساعات فقط - تم حذف الكلمات الأرشيفية المسببة للضوضاء)
 EWS_FEEDS = [
     "https://allafrica." + "com/tools/headlines/rdf/latest/headlines.rdf",
     BASE_RSS + urllib.parse.quote("Africa (coup OR attack OR clashes OR bombing OR kidnapping OR curfew OR state of emergency) when:6h") + "&hl=en-US&gl=US&ceid=US:en",
     BASE_RSS + urllib.parse.quote("Africa (protests OR riots OR airport closed OR airspace OR border closed OR internet shutdown OR travel warning OR evacuation) when:6h") + "&hl=en-US&gl=US&ceid=US:en",
-    BASE_RSS + urllib.parse.quote("Africa (earthquake OR cyclone OR flood OR volcano OR Ebola OR Marburg OR cholera outbreak) when:6h") + "&hl=en-US&gl=US&ceid=US:en",
+    BASE_RSS + urllib.parse.quote("Africa (earthquake OR cyclone OR flood OR volcano OR \"new outbreak\" OR \"health emergency\" OR Marburg) when:6h") + "&hl=en-US&gl=US&ceid=US:en",
     BASE_RSS + urllib.parse.quote("Afrique (coup d'etat OR attaque OR manifestation OR urgence OR inondation OR fermeture frontiere) when:6h") + "&hl=fr&gl=FR&ceid=FR:fr",
     BASE_RSS + urllib.parse.quote("(Moçambique OR Angola) (ataque OR protestos OR emergência OR ciclone OR aeroporto) when:6h") + "&hl=pt-PT&gl=PT&ceid=PT:pt",
     BASE_RSS + urllib.parse.quote("(السودان OR الصومال OR إثيوبيا OR ليبيا OR تونس OR مصر OR جيبوتي OR موريتانيا) (انقلاب OR اشتباكات OR طوارئ OR إغلاق مطار OR فيضانات OR تحذير) when:6h") + "&hl=ar&gl=AE&ceid=AE:ar"
 ]
 
-# فلتر الكلمات المفتاحية الصارم لاستبعاد التقارير العامة والمقالات التحليلية
+# فلتر الكلمات المفتاحية الصارم للأحداث الميدانية الطارئة فقط
 STRICT_EMERGENCY_KEYWORDS = [
     "coup", "attack", "clashes", "bombing", "explosion", "militia", "kidnapping", "curfew", "emergency",
     "protest", "riot", "airport", "airspace", "border", "shutdown", "travel warning", "evacuation",
-    "earthquake", "cyclone", "flood", "volcano", "ebola", "marburg", "cholera", "outbreak", "cyberattack",
+    "earthquake", "cyclone", "flood", "volcano", "marburg", "cholera", "outbreak", "cyberattack",
     "attaque", "manifestation", "urgence", "inondation", "fermeture", "ataque", "ciclone", "emergência",
     "انقلاب", "اشتباكات", "هجوم", "طوارئ", "إغلاق", "فيضانات", "تحذير", "حظر", "زلزال", "إعصار", "وباء"
 ]
+
+# حظر المواقع الثانوية والصحف التي تعيد نشر الأرشيف القديم
+BLOCKED_SOURCES = [
+    "washington post", "new york times", "business news nigeria", "tovima", "everythinggp", "voice of nigeria"
+]
 EWS_SYSTEM_PROMPT = """
-أنت كبير ضباط الإنذار المبكر وإدارة الأزمات في غرفة العمليات. مهمتك هي رصد وتحليل أي مخاطر أو تحركات طارئة في القارة الأفريقية (54 دولة) وتقديم تنبيهات استباقية دقيقة لاتخاذ قرارات حماية المواطنين المتواجدين في تلك الدول أو تفعيل خطط الطوارئ مع السفارات.
+أنت كبير ضباط الإنذار المبكر وإدارة الأزمات في غرفة العمليات. مهمتك هي رصد وتحليل أي مخاطر أو تحركات طارئة مفاجئة في القارة الأفريقية (54 دولة) وتقديم تنبيهات استباقية دقيقة لاتخاذ قرارات حماية المواطنين المتواجدين في تلك الدول أو تفعيل خطط الطوارئ مع السفارات.
 
 # أنواع المخاطر والتحركات المشمولة بالرصد:
-1. التحركات العسكرية والأمنية (محاولات انقلاب، اشتباكات مسلحة، هجمات إرهابية، اختطاف، تحركات مليشيات).
-2. الاضطرابات المدنية والسياسية (احتجاجات عنيفة، أعمال شغب، حظر تجول).
-3. الكوارث الطبيعية والجيولوجية (زلازل، فيضانات، أعاصير، براكين، انهيارات أرضية).
-4. المخاطر الصحية والأوبئة (تفشي وباء خطير جديد أو حجر صحي مفاجئ).
+1. التحركات العسكرية والأمنية المفاجئة (محاولات انقلاب، اشتباكات مسلحة جديدة، هجمات إرهابية، اختطاف، تحركات مليشيات).
+2. الاضطرابات المدنية والسياسية (احتجاجات عنيفة، أعمال شغب، فرض حظر تجول).
+3. الكوارث الطبيعية والجيولوجية (زلازل، فيضانات مفاجئة، أعاصير، براكين، انهيارات أرضية).
+4. المخاطر الصحية والأوبئة (إعلان رسمي عن تفشي وباء خطير جديد أو حجر صحي مفاجئ).
 5. المجال الجوي والحدود والموانئ (إغلاق مطارات، حظر طيران، إغلاق معابر حدودية أو موانئ).
 6. تعطل البنية التحتية (انقطاع شامل للإنترنت والاتصالات، انهيار شبكة الكهرباء، أو هجمات سيبرانية حكومية كبرى).
 7. تحذيرات السفر والإجلاء الصادرة عن السفارات الدولية.
 
 # مستويات الإنذار المعتمدة (اختر مستوى واحداً فقط لكل بطاقة):
 - 🔴 مستوى أحمر (طوارئ قصوى): انقلاب عسكري، هجوم إرهابي واسع، اشتباكات داخل العاصمة، إغلاق المجال الجوي، أو كارثة طبيعية مدمرة.
-- 🟠 مستوى برتقالي (خطر مرتفع): اشتباكات في محيط المدن، إغلاق جزئي للطرق/المطارات، تفشي وباء خطير جديد، هجوم سيبراني حكومي، أو تحذير سفر عاجل من سفارات كبرى.
+- 🟠 مستوى برتقالي (خطر مرتفع): اشتباكات في محيط المدن، إغلاق جزئي للطرق/المطارات، إعلان تفشي وباء جديد، هجوم سيبراني حكومي، أو تحذير سفر عاجل من سفارات كبرى.
 - 🟡 مستوى أصفر (تنبيه مبكر): تصاعد توترات سياسية، دعوات لاحتجاجات واسعة وشيكة، أو ظواهر جوية تستدعي الحذر.
 
 # القالب الإلزامي لبطاقة الإنذار المبكر:
@@ -61,11 +66,12 @@ EWS_SYSTEM_PROMPT = """
 🔗 المصدر: [اسم المصدر المباشر]
 
 # قواعد صارمة جداً:
+- تجاهل تماماً أي خبر يتحدث عن "مراكز علاج إيبولا في شرق الكونغو" لأنه أرشيف قديم من عام 2019 يُعاد تدويره آلياً.
+- تجاهل تقارير المنظمات الإنسانية الدورية حول "انعدام الأمن الغذائي" أو "سوء التغذية" أو "نداءات التمويل الإغاثي"؛ لأن الوكيل مخصص حصراً للأحداث المفاجئة والطارئة.
 - يُمنع منعاً باتاً دمج خبرين أو مصدرين مختلفين في بطاقة إنذار واحدة. كل بطاقة تعبر عن حدث واحد محدد فقط.
 - لا تكتب تاريخ اليوم في متن الخبر إلا إذا كان مذكوراً حرفياً في نص الخبر الأصلي.
-- اختر رمز مستوى إنذار واحداً فقط في بداية البطاقة (لا تدمج رمزين معاً مثل 🟠 🔴).
-- تجاهل تماماً التقارير الإنسانية الطويلة، الدراسات، أو الإحصائيات التاريخية القديمة التي يُعاد نشرها.
-- دقق النص لغوياً وإملائياً لمنع أي أخطاء مطبعية.
+- اختر رمز مستوى إنذار واحداً فقط في بداية البطاقة (لا تدمج رمزين معاً).
+- دقق النص لغوياً وإملائياً لمنع أي أخطاء مطبعية أو خلط حروف إنجليزية داخل الكلمات العربية.
 - إذا كان الحدث خارج القارة الأفريقية تماماً، تجاهله.
 - يجب أن تكون مخرجاتك بصيغة JSON حصراً بهذا الشكل:
 {
@@ -139,12 +145,16 @@ def fetch_ews_articles(archive_sheet):
                 if any(yr in (title + " " + summary) for yr in old_years):
                     continue
 
-                # تطبيق فلتر الطوارئ الصارم
                 content_lower = (title + " " + summary).lower()
+                # استبعاد المواقع الثانوية والأرشيفية وأرشيف إيبولا الكونغو
+                if any(src in (source_name + " " + content_lower) for src in BLOCKED_SOURCES):
+                    continue
+                if "ebola" in content_lower and "congo" in content_lower:
+                    continue
+
                 if not any(kw in content_lower for kw in STRICT_EMERGENCY_KEYWORDS):
                     continue
 
-                # فلتر زمني صارم: آخر 6 ساعات فقط (21600 ثانية)
                 published_parsed = entry.get("published_parsed")
                 if published_parsed:
                     article_unix_time = calendar.timegm(published_parsed)
@@ -166,7 +176,7 @@ def fetch_ews_articles(archive_sheet):
 def analyze_ews_with_gemini(articles, dynamic_prompt):
     client = genai.Client(api_key=os.environ["UAE_NEWS_AGEN"].strip())
     combined_text = "\n\n===\n\n".join(articles)
-    prompt = f"افحص البلاغات الميدانية التالية في أفريقيا (آخر 6 ساعات) واستخرج فقط الأحداث الفردية المؤكدة التي تستدعي إنذاراً مبكراً (أحمر 🔴، برتقالي 🟠، أصفر 🟡) دون دمج الأخبار:\n\n{combined_text}"
+    prompt = f"افحص البلاغات الميدانية التالية في أفريقيا (آخر 6 ساعات) واستخرج فقط الأحداث الطارئة المفاجئة المؤكدة التي تستدعي إنذاراً مبكراً (أحمر 🔴، برتقالي 🟠، أصفر 🟡) دون دمج الأخبار:\n\n{combined_text}"
     models_to_try = ["gemini-3.5-flash-lite", "gemini-3.5-flash"]
     for attempt in range(2):
         for model_name in models_to_try:
