@@ -142,7 +142,6 @@ def check_token_expiry(config_sheet):
             pass
 
 def get_combined_inspiration(archive_sheet):
-    # 1. الاستلهام من أرشيف وكلائك الخاصين (أحدث 8 تطورات مرصودة)
     private_insights = []
     try:
         records = archive_sheet.get_all_values()
@@ -151,7 +150,6 @@ def get_combined_inspiration(archive_sheet):
     except Exception:
         pass
         
-    # 2. الاستلهام من الأخبار الجيوسياسية العالمية
     global_headlines = []
     try:
         feed = feedparser.parse(CONTEXT_FEED)
@@ -164,16 +162,13 @@ def get_combined_inspiration(archive_sheet):
     return combined
 def create_insight_card(quote_text, filename="insight_card.png"):
     width, height = 1200, 628
-    # خلفية كحلية دبلوماسية داكنة
     img = Image.new("RGB", (width, height), color=(13, 27, 42))
     draw = ImageDraw.Draw(img)
     
-    # إطار ذهبي أنيق
     gold_color = (212, 175, 55)
     draw.rectangle([30, 30, width - 30, height - 30], outline=gold_color, width=3)
     draw.rectangle([42, 42, width - 42, height - 42], outline=(65, 90, 119), width=1)
     
-    # تحميل الخطوط الافتراضية في لينكس
     try:
         title_font = ImageFont.truetype("/usr/share/fonts/truetype/dejavu/DejaVuSans-Bold.ttf", 26)
         quote_font = ImageFont.truetype("/usr/share/fonts/truetype/dejavu/DejaVuSans.ttf", 38)
@@ -181,18 +176,15 @@ def create_insight_card(quote_text, filename="insight_card.png"):
     except Exception:
         title_font = quote_font = footer_font = ImageFont.load_default()
         
-    # العنوان العلوي للبطاقة
-    draw.text((80, 75), "STRATEGIC PERSPECTIVES  |  GEOPOLITICS & DIPLOMACY", fill=gold_color, font=title_font)
+    draw.text((80, 75), "STRATEGIC PERSPECTIVES  |  GEOPOLICS & DIPLOMACY", fill=gold_color, font=title_font)
     draw.line([(80, 120), (width - 80, 120)], fill=(65, 90, 119), width=2)
     
-    # تنسيق الاقتباس في منتصف البطاقة
     wrapped_lines = textwrap.wrap(f'"{quote_text}"', width=46)
     y_text = 185
     for line in wrapped_lines[:6]:
         draw.text((80, y_text), line, fill=(240, 244, 248), font=quote_font)
         y_text += 56
         
-    # التذييل السفلي
     draw.line([(80, height - 110), (width - 80, height - 110)], fill=(65, 90, 119), width=2)
     draw.text((80, height - 85), f"Executive Briefing  •  {NOW_UAE.strftime('%B %Y')}", fill=(169, 188, 208), font=footer_font)
     
@@ -313,11 +305,11 @@ def publish_post_with_image_and_comment(post_text, image_path, first_comment):
     post_urn = pub_resp.json().get("id")
     print(f"تم نشر المنشور والبطاقة البصرية بنجاح! (ID: {post_urn})")
     
-    # 4. إضافة التعليق الأول التلقائي لتعزيز التفاعل
+    # 4. إضافة التعليق الأول التلقائي بالرابط المدمج الآمن
     if post_urn and first_comment:
         time.sleep(3)
         encoded_urn = urllib.parse.quote(post_urn)
-        comment_url = f"https://linkedin.com{encoded_urn}/comments"
+        comment_url = "https://api.linkedin." + f"com/v2/socialActions/{encoded_urn}/comments"
         comment_payload = {
             "actor": author_urn,
             "message": {"text": first_comment}
@@ -325,6 +317,8 @@ def publish_post_with_image_and_comment(post_text, image_path, first_comment):
         c_resp = requests.post(comment_url, headers=headers, json=comment_payload)
         if c_resp.status_code in (200, 201):
             print("تم إضافة التعليق الأول التلقائي بنجاح!")
+        else:
+            print(f"ملاحظة: تعذر إضافة التعليق الأول ({c_resp.status_code}): {c_resp.text}")
 
 def main():
     print(f"بدء وكيل النشر على LinkedIn - توقيت الإمارات: {NOW_UAE.strftime('%Y-%m-%d %H:%M')}")
