@@ -1,13 +1,13 @@
-name: Southern Africa Intelligence Agent
+name: Southern Africa Strategic News Agent
 
 on:
   schedule:
-    # يعمل كل ساعة من 7 صباحاً حتى 11 مساءً بتوقيت الإمارات (03:00 إلى 19:00 UTC)
+    # يعمل رأس كل ساعة من 7:00 صباحاً حتى 11:00 مساءً بتوقيت الإمارات (03:00 إلى 19:00 UTC)
     - cron: '0 3-19 * * *'
   workflow_dispatch: # للتشغيل اليدوي الفوري عند التجربة
 
 jobs:
-  run-briefing:
+  run-news-agent:
     runs-on: ubuntu-latest
     steps:
       - name: Checkout repository
@@ -19,13 +19,16 @@ jobs:
           python-version: '3.11'
 
       - name: Install dependencies
-        run: pip install google-genai feedparser gspread google-auth
+        run: pip install google-genai feedparser gspread google-auth requests
 
-      - name: Run Intelligence Agent
+      - name: Run Southern Africa Agent
         env:
           UAE_NEWS_AGEN: ${{ secrets.UAE_NEWS_AGEN }}
           GOOGLE_SHEETS_CREDENTIALS: ${{ secrets.GOOGLE_SHEETS_CREDENTIALS }}
           SPREADSHEET_ID_SOUTH: ${{ secrets.SPREADSHEET_ID_SOUTH }}
           EMAIL_SENDER: ${{ secrets.EMAIL_SENDER }}
           EMAIL_APP_PASSWORD: ${{ secrets.EMAIL_APP_PASSWORD }}
+          TELEGRAM_BOT_TOKEN: ${{ secrets.TELEGRAM_BOT_TOKEN }}
+          TELEGRAM_CHAT_ID: ${{ secrets.TELEGRAM_CHAT_ID }}
+          TELEGRAM_SECRET_PIN: ${{ secrets.TELEGRAM_SECRET_PIN }}
         run: python agent.py
