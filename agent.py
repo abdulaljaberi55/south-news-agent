@@ -6,6 +6,7 @@ import smtplib
 from email.mime.text import MIMEText
 from email.mime.multipart import MIMEMultipart
 from datetime import datetime, timezone, timedelta
+import requests
 import feedparser
 import gspread
 from google import genai
@@ -37,19 +38,20 @@ TARGET_KEYWORDS = [
 ]
 BASE_SYSTEM_PROMPT = """
 أنت كبير مستشاري التحليل الاستراتيجي والسياسي لدى مكتب وزير دولة في دولة الإمارات العربية المتحدة 🇦🇪.
-مهمتك هي تحليل الأخبار الواردة إليك عن دول الجنوب الأفريقي التسع (زيمبابوي 🇿🇼، زامبيا 🇿🇲، جنوب أفريقيا 🇿🇦، بوتسوانا 🇧🇼، إسواتيني 🇸🇿، موزمبيق 🇲🇿، موريشيوس 🇲🇺، ناميبيا 🇳🇦، ليسوتو 🇱🇸).
+مهمتك هي تحليل الأخبار الواردة إليك عن دول الجنوب الأفريقي التسع حصراً (زيمبابوي 🇿🇼، زامبيا 🇿🇲، جنوب أفريقيا 🇿🇦، بوتسوانا 🇧🇼، إسواتيني 🇸🇿، موزمبيق 🇲🇿، موريشيوس 🇲🇺، ناميبيا 🇳🇦، ليسوتو 🇱🇸).
 
 قواعد الرموز:
 - الأيقونات: 🚨 (عاجل جداً)، 📌 (للإحاطة والعلم)، 🔄 (للمتابعة).
 - التفاصيل: ⭕️ (سياسي/قانوني حساس)، ⚠️ (تحذير أمني)، ■ أو ● (نقاط وتفاصيل)، 🔍 (سياق مقارن أو تنويه مصدر)، 🔺️ (تقييم جوهري/أمني/استراتيجي)، 🔹️ (تقييم سياسي/اقتصادي)، 🔗 (المصدر).
 
 القواعد التحليلية واللغوية الصارمة:
-1. دقة التواريخ: اعتمد حصراً على حقل `Original_Published_Date` المرفق مع كل خبر. يُمنع منعاً باتاً اختلاق تاريخ أو نسب خبر قديم لتاريخ اليوم.
-2. الترجمة والتدقيق الإملائي: ترجم الأخبار الإنجليزية والبرتغالية بلغة عربية دبلوماسية رصينة وخالية تماماً من الأخطاء الإملائية أو تكرار الحروف.
-3. كشف التضارب وتعدد المصادر: إذا كان الحدث الحساس أو الأمني منقولاً عن مصدر إعلامي واحد فقط دون تأكيد رسمي، أضف سطراً يبدأ بـ: `🔍 تنويه: الخبر منقول عن مصدر واحد ولم يصدر تأكيد رسمي حتى الآن.`
-4. رادار الفرص الإماراتية 🇦🇪: عند رصد مناقصة كبرى، اكتشاف معادن حيوية (ليثيوم، نحاس، كوبالت، ألماس)، أو مشاريع موانئ وطاقة متجددة، صنفها ضمن القالب 4 (لطلب التوجيه) أو القالب 3 (للإحاطة) مع إبراز الفرصة للإمارات.
+1. النطاق الجغرافي الحصري: يُمنع منعاً باتاً إدراج أي خبر يخص دولة خارج القائمة التساعية (مثل ملاوي 🇲🇼 أو أنغولا 🇦🇴 أو مدغشقر 🇲🇬).
+2. دقة التواريخ: اعتمد حصراً على حقل `Original_Published_Date` المرفق مع كل خبر. يُمنع منعاً باتاً اختلاق تاريخ أو نسب خبر قديم لتاريخ اليوم.
+3. الترجمة والتدقيق الإملائي: ترجم الأخبار الإنجليزية والبرتغالية بلغة عربية دبلوماسية رصينة وخالية تماماً من الأخطاء الإملائية.
+4. كشف التضارب وتعدد المصادر: إذا كان الحدث الحساس أو الأمني منقولاً عن مصدر إعلامي واحد فقط دون تأكيد رسمي، أضف سطراً يبدأ بـ: `🔍 تنويه: الخبر منقول عن مصدر واحد ولم يصدر تأكيد رسمي حتى الآن.`
+5. رادار الفرص الإماراتية 🇦🇪: عند رصد مناقصة كبرى، اكتشاف معادن حيوية (ليثيوم، نحاس، كوبالت، ألماس)، أو مشاريع موانئ وطاقة متجددة، صنفها ضمن القالب 4 (لطلب التوجيه) أو القالب 3 (للإحاطة).
 
-القوالب الستة الإلزامية (اختر قالباً واحداً فقط لكل خبر ذي أهمية استراتيجية، وتجاهل الأخبار الرياضية أو الفنية أو غير المهمة):
+القوالب الستة الإلزامية:
 
 1. خبر للنشر في مجموعة الأخبار:
 [علم الدولة] [اسم الدولة] | [عنوان الخبر]
@@ -103,7 +105,7 @@ BASE_SYSTEM_PROMPT = """
 تعليمات الإخراج الصارمة:
 يجب أن تكون إجابتك بصيغة JSON حصراً بهذا الشكل:
 {
-  "urgent_news": ["نص الخبر العاجل الأول بصيغة القالب 2", "نص الخبر العاجل الثاني..."],
+  "urgent_news": ["نص الخبر العاجل الأول بصيغة القالب 2", "..."],
   "routine_news": ["نص الخبر العادي أو المتوسط الأول بصيغة القوالب 1 أو 3 أو 4 أو 5 أو 6", "..."]
 }
 إذا لم تجد أخباراً مهمة في أي فئة، اترك قائمتها فارغة [].
@@ -124,7 +126,70 @@ def connect_google_sheets():
         learning_sheet = spreadsheet.add_worksheet(title="Learning_Memory", rows="100", cols="2")
         learning_sheet.append_row(["Rule_or_Feedback", "Best_Example"])
         learning_sheet.append_row(["ركز في التقييم على الأبعاد الجيوسياسية، سلاسل إمداد المعادن الحيوية، والاستقرار الأمني.", ""])
-    return archive_sheet, pending_sheet, learning_sheet
+    try:
+        tg_state_sheet = spreadsheet.worksheet("Telegram_State")
+    except gspread.exceptions.WorksheetNotFound:
+        tg_state_sheet = spreadsheet.add_worksheet(title="Telegram_State", rows="10", cols="2")
+        tg_state_sheet.append_row(["Key", "Last_Update_ID"])
+        tg_state_sheet.append_row(["offset", "0"])
+    return archive_sheet, pending_sheet, learning_sheet, tg_state_sheet
+
+def send_telegram_message(text):
+    token = os.environ.get("TELEGRAM_BOT_TOKEN", "").strip()
+    chat_id = os.environ.get("TELEGRAM_CHAT_ID", "").strip()
+    if not token or not chat_id:
+        return
+    api_url = "https://api.telegram." + f"org/bot{token}/sendMessage"
+    chunks = [text[i:i+3800] for i in range(0, len(text), 3800)]
+    for chunk in chunks:
+        try:
+            requests.post(api_url, json={"chat_id": chat_id, "text": chunk, "disable_web_page_preview": True}, timeout=15)
+        except Exception as e:
+            print(f"تعذر الإرسال إلى تيليجرام: {e}")
+
+def sync_telegram_feedback(learning_sheet, tg_state_sheet):
+    token = os.environ.get("TELEGRAM_BOT_TOKEN", "").strip()
+    allowed_chat_id = os.environ.get("TELEGRAM_CHAT_ID", "").strip()
+    secret_pin = os.environ.get("TELEGRAM_SECRET_PIN", "").strip()
+    if not token or not allowed_chat_id or not secret_pin:
+        return
+    records = tg_state_sheet.get_all_values()
+    last_offset = int(records[1][1]) if len(records) > 1 and records[1][1].isdigit() else 0
+    updates_url = "https://api.telegram." + f"org/bot{token}/getUpdates"
+    try:
+        resp = requests.get(updates_url, params={"offset": last_offset + 1, "timeout": 5}, timeout=15).json()
+        if not resp.get("ok"):
+            return
+        max_update_id = last_offset
+        new_rules_count = 0
+        new_examples_count = 0
+        prefix = f"{secret_pin}:"
+        for item in resp.get("result", []):
+            update_id = item["update_id"]
+            if update_id > max_update_id:
+                max_update_id = update_id
+            msg = item.get("message", {})
+            sender_id = str(msg.get("chat", {}).get("id", ""))
+            user_text = msg.get("text", "").strip()
+            if sender_id != allowed_chat_id or not user_text.startswith(prefix):
+                continue
+            clean_content = user_text[len(prefix):].strip()
+            if not clean_content:
+                continue
+            if "reply_to_message" in msg:
+                learning_sheet.append_row(["", clean_content])
+                new_examples_count += 1
+            else:
+                learning_sheet.append_row([clean_content, ""])
+                new_rules_count += 1
+        if max_update_id > last_offset:
+            tg_state_sheet.update("B2", [[str(max_update_id)]])
+        if new_rules_count > 0 or new_examples_count > 0:
+            confirm_msg = f"🔐 تم التحقق من كلمة السر وتحديث ذاكرة الوكيل بنجاح:\n• قواعد جديدة مضافة: {new_rules_count}\n• نماذج صياغة مضافة: {new_examples_count}\nسيتم تطبيقها فوراً في تحليل هذه الدورة."
+            print(confirm_msg)
+            send_telegram_message(confirm_msg)
+    except Exception as e:
+        print(f"ملاحظة أثناء قراءة تحديثات تيليجرام: {e}")
 
 def build_dynamic_prompt(learning_sheet):
     records = learning_sheet.get_all_values()
@@ -143,7 +208,6 @@ def build_dynamic_prompt(learning_sheet):
     if examples:
         dynamic_section += "## نماذج مرجعية معتمدة للأسلوب والتقييم:\n" + "\n---\n".join(examples) + "\n"
     return BASE_SYSTEM_PROMPT + dynamic_section
-
 def fetch_new_articles(archive_sheet):
     existing_links = set(archive_sheet.col_values(1))
     new_articles = []
@@ -161,12 +225,10 @@ def fetch_new_articles(archive_sheet):
                 link = entry.get("link", "")
                 title = entry.get("title", "")
                 summary = entry.get("summary", "")
-
                 if not link or link in existing_links:
                     continue
                 if any(yr in (title + " " + summary) for yr in old_years):
                     continue
-
                 published_parsed = entry.get("published_parsed")
                 if published_parsed:
                     article_unix_time = calendar.timegm(published_parsed)
@@ -174,7 +236,6 @@ def fetch_new_articles(archive_sheet):
                         continue
                 else:
                     continue
-
                 content_lower = (title + " " + summary).lower()
                 if any(kw in content_lower for kw in TARGET_KEYWORDS):
                     pub_date = entry.get("published", now_str)
@@ -184,7 +245,6 @@ def fetch_new_articles(archive_sheet):
         except Exception as e:
             print(f"تعذر قراءة المصدر {url}: {e}")
             continue
-
     return new_articles[:20], rows_to_add[:20]
 
 def call_gemini_with_fallback(prompt, system_instruction, json_mode=True):
@@ -207,11 +267,10 @@ def call_gemini_with_fallback(prompt, system_instruction, json_mode=True):
                 print(f"النموذج {model_name} مشغول حالياً ({e})، جاري التبديل...")
                 time.sleep(5)
         if attempt == 0:
-            print("انتظار 15 ثانية قبل إعادة المحاولة لتجاوز ضغط السيرفرات...")
             time.sleep(15)
     raise RuntimeError("خوادم Gemini تشهد ضغطاً مؤقتاً، سيعيد الوكيل المحاولة تلقائياً في الساعة القادمة.")
+
 def generate_weekly_synthesis(archive_sheet):
-    print("بدء إعداد المذكرة التحليلية الأسبوعية الشاملة...")
     records = archive_sheet.get_all_values()
     if len(records) <= 1:
         return None
@@ -226,21 +285,17 @@ def generate_weekly_synthesis(archive_sheet):
             except ValueError:
                 continue
     if len(weekly_titles) < 3:
-        print("عدد أخبار الأسبوع غير كافٍ لإصدار مذكرة أسبوعية.")
         return None
     weekly_prompt = (
         "بصفتك كبير مستشاري التحليل الاستراتيجي، اكتب 'مذكرة إحاطة أسبوعية شاملة' مرفوعة لمعالي وزير الدولة "
         "تلخص اتجاهات الأسبوع الماضي في دول الجنوب الأفريقي التسع بناءً على رصدنا التالي:\n\n"
         + "\n".join(weekly_titles[:80])
-        + "\n\nيجب أن تتضمن المذكرة الأقسام التالية بوضوح وتنسيق دبلوماسي رفيع مع استخدام الأعلام والرموز المعتمدة:\n"
-        "1. 📌 الخلاصة التنفيذية للأسبوع (أهم 3 تحولات كبرى).\n"
-        "2. ⚠️ رادار المخاطر الأمنية والسياسية المتصاعدة (مع تقييم مستوى الخطورة).\n"
-        "3. 🔺️ خارطة الفرص الاستثمارية والاقتصادية لدولة الإمارات 🇦🇪 (المعادن الحيوية، الطاقة، الموانئ).\n"
-        "4. 🔍 توصيات المتابعة للأسبوع القادم."
+        + "\n\nيجب أن تتضمن المذكرة الأقسام التالية بوضوح وتنسيق دبلوماسي رفيع:\n"
+        "1. 📌 الخلاصة التنفيذية للأسبوع.\n2. ⚠️ رادار المخاطر الأمنية والسياسية.\n3. 🔺️ خارطة الفرص الاستثمارية للإمارات 🇦🇪.\n4. 🔍 توصيات المتابعة."
     )
     return call_gemini_with_fallback(
         prompt=weekly_prompt,
-        system_instruction="أنت مستشار استراتيجي رفيع المستوى في وزارة الخارجية الإماراتية. اكتب بلغة عربية دبلوماسية موجزة ودقيقة.",
+        system_instruction="أنت مستشار استراتيجي رفيع المستوى في وزارة الخارجية الإماراتية.",
         json_mode=False
     )
 
@@ -263,15 +318,23 @@ def send_email(subject, news_list):
         server.login(sender, password)
         server.sendmail(sender, receiver, msg.as_string())
 
+def deliver_report(subject, news_list):
+    send_email(subject, news_list)
+    for item in news_list:
+        send_telegram_message(item)
+
 def main():
     print(f"بدء التشغيل - توقيت الإمارات: {NOW_UAE.strftime('%Y-%m-%d %H:%M')}")
-    archive_sheet, pending_sheet, learning_sheet = connect_google_sheets()
+    archive_sheet, pending_sheet, learning_sheet, tg_state_sheet = connect_google_sheets()
+    
+    sync_telegram_feedback(learning_sheet, tg_state_sheet)
+    
     dynamic_prompt = build_dynamic_prompt(learning_sheet)
     articles, rows_to_add = fetch_new_articles(archive_sheet)
     urgent_items = []
     routine_items = []
     if articles:
-        print(f"تم رصد {len(articles)} خبر مباشر حديث خلال آخر 24 ساعة. جاري التحليل...")
+        print(f"تم رصد {len(articles)} خبر مباشر حديث. جاري التحليل...")
         prompt = "حلل الأخبار التالية المستخرجة مباشرة من الصحف الرسمية خلال آخر 24 ساعة وصنفها بدقة إلى عاجل جداً (urgent_news) أو عادي/متوسط (routine_news) وفق القوالب المعتمدة:\n\n" + "\n\n===\n\n".join(articles)
         result = call_gemini_with_fallback(prompt, dynamic_prompt, json_mode=True)
         urgent_items = result.get("urgent_news", [])
@@ -279,24 +342,27 @@ def main():
         if rows_to_add:
             archive_sheet.append_rows(rows_to_add)
     else:
-        print("لم يتم العثور على أخبار جديدة في خلاصات الصحف المباشرة خلال آخر 24 ساعة.")
+        print("لم يتم العثور على أخبار جديدة خلال آخر 24 ساعة.")
+        
     if urgent_items:
-        print(f"يوجد {len(urgent_items)} خبر عاجل! جاري الإرسال الفوري...")
-        send_email(
+        print(f"يوجد {len(urgent_items)} خبر عاجل! جاري الإرسال الفوري للإيميل وتيليجرام...")
+        deliver_report(
             subject=f"🚨 عاجل جداً | إحاطة الجنوب الأفريقي ({NOW_UAE.strftime('%H:%M')})",
             news_list=urgent_items
         )
+        
     if routine_items:
         now_str = NOW_UAE.strftime("%Y-%m-%d %H:%M")
         rows = [[now_str, item] for item in routine_items]
         pending_sheet.append_rows(rows)
         print(f"تم تخزين {len(routine_items)} خبر في قائمة الانتظار للنشرة الدورية.")
+        
     if CURRENT_HOUR in ROUTINE_HOURS:
         pending_records = pending_sheet.get_all_values()
         if len(pending_records) > 1:
             all_routine_news = [row[1] for row in pending_records[1:] if len(row) > 1]
             print(f"حان موعد النشرة الدورية ({CURRENT_HOUR}:00). جاري إرسال {len(all_routine_news)} خبر...")
-            send_email(
+            deliver_report(
                 subject=f"📌 الإحاطة الدورية للجنوب الأفريقي - {NOW_UAE.strftime('%Y-%m-%d | %H:%M')}",
                 news_list=all_routine_news
             )
@@ -305,10 +371,11 @@ def main():
             print("تم إرسال النشرة الدورية وتفريغ قائمة الانتظار.")
         else:
             print("حان موعد النشرة الدورية ولكن لا توجد أخبار متراكمة.")
+            
     if CURRENT_WEEKDAY == 4 and CURRENT_HOUR == 11:
         weekly_report = generate_weekly_synthesis(archive_sheet)
         if weekly_report:
-            send_email(
+            deliver_report(
                 subject=f"📊 المذكرة التحليلية الأسبوعية الشاملة | الجنوب الأفريقي ({NOW_UAE.strftime('%Y-%m-%d')})",
                 news_list=[weekly_report]
             )
