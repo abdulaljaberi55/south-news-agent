@@ -36,6 +36,7 @@ TARGET_KEYWORDS = [
     "mbabane", "port louis", "maseru", "cabo delgado", "lithium", "copper", "cobalt",
     "ramaphosa", "mnangagwa", "hichilema", "chapo", "mining", "port", "energy", "investment"
 ]
+
 BASE_SYSTEM_PROMPT = """
 أنت كبير مستشاري التحليل الاستراتيجي والسياسي لدى مكتب وزير دولة في دولة الإمارات العربية المتحدة 🇦🇪.
 مهمتك هي تحليل الأخبار الواردة إليك عن دول الجنوب الأفريقي التسع حصراً (زيمبابوي 🇿🇼، زامبيا 🇿🇲، جنوب أفريقيا 🇿🇦، بوتسوانا 🇧🇼، إسواتيني 🇸🇿، موزمبيق 🇲🇿، موريشيوس 🇲🇺، ناميبيا 🇳🇦، ليسوتو 🇱🇸).
@@ -110,6 +111,7 @@ BASE_SYSTEM_PROMPT = """
 }
 إذا لم تجد أخباراً مهمة في أي فئة، اترك قائمتها فارغة [].
 """
+
 def connect_google_sheets():
     creds_json = json.loads(os.environ["GOOGLE_SHEETS_CREDENTIALS"])
     client = gspread.service_account_from_dict(creds_json)
@@ -132,7 +134,12 @@ def connect_google_sheets():
         tg_state_sheet = spreadsheet.add_worksheet(title="Telegram_State", rows="10", cols="2")
         tg_state_sheet.append_row(["Key", "Last_Update_ID"])
         tg_state_sheet.append_row(["offset", "0"])
-    return archive_sheet, pending_sheet, learning_sheet, tg_state_sheet
+    try:
+        weekly_history_sheet = spreadsheet.worksheet("Weekly_History")
+    except gspread.exceptions.WorksheetNotFound:
+        weekly_history_sheet = spreadsheet.add_worksheet(title="Weekly_History", rows="100", cols="3")
+        weekly_history_sheet.append_row(["Date", "Stats_Summary", "Executive_Summary"])
+    return archive_sheet, pending_sheet, learning_sheet, tg_state_sheet, weekly_history_sheet
 
 def send_telegram_message(text):
     token = os.environ.get("TELEGRAM_BOT_TOKEN", "").strip()
@@ -190,24 +197,30 @@ def sync_telegram_feedback(learning_sheet, tg_state_sheet):
             send_telegram_message(confirm_msg)
     except Exception as e:
         print(f"ملاحظة أثناء قراءة تحديثات تيليجرام: {e}")
-
 def build_dynamic_prompt(learning_sheet):
     records = learning_sheet.get_all_values()
     if len(records) <= 1:
         return BASE_SYSTEM_PROMPT
+    
+    recent_records = records[1:][-25:]
     rules = []
     examples = []
-    for row in records[1:]:
+    
+    for row in recent_records:
         if len(row) > 0 and row[0].strip():
             rules.append(f"- {row[0].strip()}")
         if len(row) > 1 and row[1].strip():
             examples.append(row[1].strip())
+            
     dynamic_section = "\n\n# ذاكرة التعلم المستمر وتوجيهات معالي الوزير المحدثة:\n"
     if rules:
         dynamic_section += "## قواعد وتوجيهات تحريرية إضافية:\n" + "\n".join(rules) + "\n"
     if examples:
         dynamic_section += "## نماذج مرجعية معتمدة للأسلوب والتقييم:\n" + "\n---\n".join(examples) + "\n"
+        
+    dynamic_section += "\nتنبيه: طبّق القواعد أعلاه لتحسين الجودة والأسلوب، مع الاستمرار في رصد وتغطية كافة الأخبار المهمة للدول التسع وعدم استبعاد أي خبر إلا إذا خالف قاعدة صريحة.\n"
     return BASE_SYSTEM_PROMPT + dynamic_section
+
 def fetch_new_articles(archive_sheet):
     existing_links = set(archive_sheet.col_values(1))
     new_articles = []
@@ -270,7 +283,58 @@ def call_gemini_with_fallback(prompt, system_instruction, json_mode=True):
             time.sleep(15)
     raise RuntimeError("خوادم Gemini تشهد ضغطاً مؤقتاً، سيعيد الوكيل المحاولة تلقائياً في الساعة القادمة.")
 
-def generate_weekly_synthesis(archive_sheet):
+def compute_weekly_stats(titles_list):
+    total = len(titles_list)
+    countries_map = {
+        "🇿🇦 جنوب أفريقيا": ["south africa", "ramaphosa", "pretoria", "johannesburg"],
+        "🇲🇿 موزمبيق": ["mozambique", "moçambique", "maputo", "cabo delgado", "chapo"],
+        "🇿🇼 زيمبابوي": ["zimbabwe", "harare", "mnangagwa"],
+        "🇳🇦 ناميبيا": ["namibia", "windhoek", "nandi-ndaitwah"],
+        "🇿🇲 زامبيا": ["zambia", "lusaka", "hichilema"],
+        "🇧🇼 بوتسوانا": ["botswana", "gaborone"],
+        "🇱🇸 ليسوتو": ["lesotho", "maseru", "basotho"],
+        "🇸🇿 إسواتيني": ["eswatini", "swaziland", "mbabane"],
+        "🇲🇺 موريشيوس": ["mauritius", "port louis"]
+    }
+    
+    sectors_map = {
+        "⛏️ التعدين والطاقة": ["lithium", "copper", "cobalt", "mining", "diamond", "gas", "solar", "battery", "energy", "electricity"],
+        "💼 الاقتصاد والاستثمار": ["investment", "trade", "economy", "economic", "fdi", "budget", "bank", "deal", "port", "finance"],
+        "🏛️ السياسة والدبلوماسية": ["president", "minister", "government", "diplomatic", "ties", "bilateral", "election", "policy", "g20", "sadc"],
+        "🛡️ الأمن والاستقرار": ["security", "conflict", "insurgency", "violence", "massacre", "protest", "crisis", "terror", "military"]
+    }
+
+    country_counts = {k: 0 for k in countries_map}
+    sector_counts = {k: 0 for k in sectors_map}
+
+    for item in titles_list:
+        text_low = item.lower()
+        for country, kws in countries_map.items():
+            if any(kw in text_low for kw in kws):
+                country_counts[country] += 1
+        for sector, kws in sectors_map.items():
+            if any(kw in text_low for kw in kws):
+                sector_counts[sector] += 1
+
+    top_countries = sorted([(k, v) for k, v in country_counts.items() if v > 0], key=lambda x: x[1], reverse=True)[:3]
+    top_countries_str = " | ".join([f"{k} ({v})" for k, v in top_countries]) if top_countries else "تغطية إقليمية متوازنة"
+
+    total_sector_hits = sum(sector_counts.values()) or 1
+    sector_stats = []
+    for sec, count in sorted(sector_counts.items(), key=lambda x: x[1], reverse=True):
+        if count > 0:
+            pct = round((count / total_sector_hits) * 100)
+            sector_stats.append(f"{sec}: {pct}%")
+    sectors_str = " • ".join(sector_stats) if sector_stats else "متنوع"
+
+    stats_card = (
+        f"📈 البطاقة الإحصائية للأسبوع:\n"
+        f"• إجمالي الأخبار المرصودة: {total} خبراً\n"
+        f"• الدول الأكثر حضوراً: {top_countries_str}\n"
+        f"• توزيع القطاعات: {sectors_str}"
+    )
+    return stats_card
+def generate_weekly_synthesis(archive_sheet, learning_sheet, weekly_history_sheet):
     records = archive_sheet.get_all_values()
     if len(records) <= 1:
         return None
@@ -286,18 +350,76 @@ def generate_weekly_synthesis(archive_sheet):
                 continue
     if len(weekly_titles) < 3:
         return None
-    weekly_prompt = (
-        "بصفتك كبير مستشاري التحليل الاستراتيجي، اكتب 'مذكرة إحاطة أسبوعية شاملة' مرفوعة لمعالي وزير الدولة "
-        "تلخص اتجاهات الأسبوع الماضي في دول الجنوب الأفريقي التسع بناءً على رصدنا التالي:\n\n"
-        + "\n".join(weekly_titles[:80])
-        + "\n\nيجب أن تتضمن المذكرة الأقسام التالية بوضوح وتنسيق دبلوماسي رفيع:\n"
-        "1. 📌 الخلاصة التنفيذية للأسبوع.\n2. ⚠️ رادار المخاطر الأمنية والسياسية.\n3. 🔺️ خارطة الفرص الاستثمارية للإمارات 🇦🇪.\n4. 🔍 توصيات المتابعة."
+
+    stats_card = compute_weekly_stats(weekly_titles)
+
+    history_records = weekly_history_sheet.get_all_values()
+    last_week_context = "لا يوجد سجل للأسبوع الماضي (هذا أول تقرير أسبوعي مؤرشف)."
+    if len(history_records) > 1:
+        last_row = history_records[-1]
+        if len(last_row) >= 3:
+            last_week_context = f"تاريخ التقرير السابق ({last_row[0]}):\n{last_row[2]}"
+
+    learning_records = learning_sheet.get_all_values()
+    weekly_rules = []
+    if len(learning_records) > 1:
+        for row in learning_records[1:][-25:]:
+            if len(row) > 0 and row[0].strip():
+                weekly_rules.append(f"- {row[0].strip()}")
+
+    system_msg = (
+        "أنت كبير محللي الشؤون الاستراتيجية والسياسية المختص بدول الجنوب الأفريقي التسع "
+        "(زيمبابوي 🇿🇼، زامبيا 🇿🇲، جنوب أفريقيا 🇿🇦، بوتسوانا 🇧🇼، إسواتيني 🇸🇿، موزمبيق 🇲🇿، موريشيوس 🇲🇺، ناميبيا 🇳🇦، ليسوتو 🇱🇸). "
+        "التزم بالموضوعية، التحليل العميق، واللغة العربية الدبلوماسية الرصينة."
     )
-    return call_gemini_with_fallback(
+    if weekly_rules:
+        system_msg += "\n\n# قواعد وتوجيهات ذاكرة التعلم المعتمدة:\n" + "\n".join(weekly_rules)
+
+    weekly_prompt = (
+        "اكتب 'مذكرة إحاطة أسبوعية شاملة' تلخص أبرز التحولات والاتجاهات الاستراتيجية خلال الأسبوع الماضي "
+        "في دول الجنوب الأفريقي التسع بناءً على الرصد الإخباري التالي:\n\n"
+        + "\n".join(weekly_titles[:80])
+        + f"\n\n=== مرجع الأسبوع الماضي للمقارنة (Trend Analysis) ===\n{last_week_context}\n=====================================================\n\n"
+        + "قواعد التنسيق الصارمة (لضمان نص نظيف ومرتب):\n"
+        "- يُمنع منعاً باتاً استخدام علامات الماركداون مثل النجمتين (**) أو الهاشتاق (###)؛ استخدم الأيقونات والنقاط (•) للفصل والترتيب فقط.\n"
+        "- لا توجه الخطاب لأي شخصية رسمية ولا تذكر 'معالي الوزير' أو 'سيدي' في أي جزء من المذكرة.\n"
+        "- اذكر علم الدولة بجانب اسمها عند الإشارة لأي بلد.\n"
+        "- اترك سطراً فارغاً بين كل فقرة وأخرى لسهولة القراءة.\n\n"
+        "الهيكل الإلزامي للمذكرة:\n\n"
+        "1. 📌 الخلاصة التنفيذية ومؤشر التغير الأسبوعي:\n"
+        "(فقرة مركزة من 3-4 أسطر تلخص المشهد العام، وتقارن وتيرة الأحداث بالأسبوع الماضي: هل هناك تصاعد، تهدئة، أم تحول في الأولويات؟).\n\n"
+        "2. 🌍 أبرز الملفات الساخنة حسب الدول:\n"
+        "(اجمع الأخبار المتشابهة لكل دولة أو ملف في نقطة واحدة تحليلية بدل سردها كعناوين منفصلة).\n\n"
+        "3. ⚠️ رادار المخاطر الأمنية والسياسية:\n"
+        "(رصد التهديدات، الاحتجاجات، الأزمات التشريعية، أو التوترات الحدودية وتقييم مستوى خطورتها).\n\n"
+        "4. 🔺️ خارطة الفرص الاستثمارية والاقتصادية للإمارات 🇦🇪:\n"
+        "(تحليل الفرص في قطاعات التعدين، الطاقة المتجددة، الموانئ، والاتفاقيات التجارية).\n\n"
+        "5. 🎯 خطة المتابعة والرصد للأسبوع القادم:\n"
+        "• ملفات للمراقبة اللصيقة: [تحديد الملف + المؤشر المطلوب رصده].\n"
+        "• استحقاقات ومواعيد مرتقبة: [أي قمة، انتخابات، أو مهلة قانونية قادمة].\n"
+        "• توصية التحليل الاستراتيجي: [خطوة استباقية مقترحة لتعزيز الحضور أو تفادي المخاطر]."
+    )
+
+    raw_synthesis = call_gemini_with_fallback(
         prompt=weekly_prompt,
-        system_instruction="أنت مستشار استراتيجي رفيع المستوى في وزارة الخارجية الإماراتية.",
+        system_instruction=system_msg,
         json_mode=False
     )
+    
+    clean_synthesis = raw_synthesis.replace("**", "").replace("### ", "").replace("## ", "").strip()
+
+    short_summary = "\n".join(clean_synthesis.splitlines()[:6])
+    weekly_history_sheet.append_row([NOW_UAE.strftime("%Y-%m-%d"), stats_card, short_summary])
+
+    final_report = (
+        f"📊 مذكرة الإحاطة الأسبوعية الشاملة | إقليم الجنوب الأفريقي\n"
+        f"الفترة: {seven_days_ago.strftime('%Y-%m-%d')} إلى {NOW_UAE.strftime('%Y-%m-%d')}\n"
+        f"━━━━━━━━━━━━━━━━━━━━\n\n"
+        f"{stats_card}\n\n"
+        f"━━━━━━━━━━━━━━━━━━━━\n\n"
+        f"{clean_synthesis}"
+    )
+    return final_report
 
 def send_email(subject, news_list):
     sender = os.environ["EMAIL_SENDER"].strip()
@@ -325,7 +447,7 @@ def deliver_report(subject, news_list):
 
 def main():
     print(f"بدء التشغيل - توقيت الإمارات: {NOW_UAE.strftime('%Y-%m-%d %H:%M')}")
-    archive_sheet, pending_sheet, learning_sheet, tg_state_sheet = connect_google_sheets()
+    archive_sheet, pending_sheet, learning_sheet, tg_state_sheet, weekly_history_sheet = connect_google_sheets()
     
     sync_telegram_feedback(learning_sheet, tg_state_sheet)
     
@@ -373,7 +495,7 @@ def main():
             print("حان موعد النشرة الدورية ولكن لا توجد أخبار متراكمة.")
             
     if CURRENT_WEEKDAY == 4 and CURRENT_HOUR == 11:
-        weekly_report = generate_weekly_synthesis(archive_sheet)
+        weekly_report = generate_weekly_synthesis(archive_sheet, learning_sheet, weekly_history_sheet)
         if weekly_report:
             deliver_report(
                 subject=f"📊 المذكرة التحليلية الأسبوعية الشاملة | الجنوب الأفريقي ({NOW_UAE.strftime('%Y-%m-%d')})",
