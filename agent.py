@@ -111,7 +111,6 @@ BASE_SYSTEM_PROMPT = """
 }
 إذا لم تجد أخباراً مهمة في أي فئة، اترك قائمتها فارغة [].
 """
-
 def connect_google_sheets():
     creds_json = json.loads(os.environ["GOOGLE_SHEETS_CREDENTIALS"])
     client = gspread.service_account_from_dict(creds_json)
@@ -158,20 +157,21 @@ def sync_telegram_feedback(learning_sheet, tg_state_sheet):
     token = os.environ.get("TELEGRAM_BOT_TOKEN", "").strip()
     allowed_chat_id = os.environ.get("TELEGRAM_CHAT_ID", "").strip()
     secret_pin = os.environ.get("TELEGRAM_SECRET_PIN", "").strip()
+    force_weekly = False
     if not token or not allowed_chat_id or not secret_pin:
-        return
+        return force_weekly
     records = tg_state_sheet.get_all_values()
     last_offset = int(records[1][1]) if len(records) > 1 and records[1][1].isdigit() else 0
     updates_url = "https://api.telegram." + f"org/bot{token}/getUpdates"
     try:
         resp = requests.get(updates_url, params={"offset": last_offset + 1, "timeout": 5}, timeout=15).json()
         if not resp.get("ok"):
-            return
+            return force_weekly
         max_update_id = last_offset
         new_rules_count = 0
         new_examples_count = 0
         prefix = f"{secret_pin}:"
-        for item in resp.get("result", []):
+        for item in resp.get("result", list()):
             update_id = item["update_id"]
             if update_id > max_update_id:
                 max_update_id = update_id
@@ -183,6 +183,9 @@ def sync_telegram_feedback(learning_sheet, tg_state_sheet):
             clean_content = user_text[len(prefix):].strip()
             if not clean_content:
                 continue
+            if clean_content in ["مذكرة", "تقرير", "المذكرة", "التقرير"]:
+                force_weekly = True
+                continue
             if "reply_to_message" in msg:
                 learning_sheet.append_row(["", clean_content])
                 new_examples_count += 1
@@ -190,21 +193,22 @@ def sync_telegram_feedback(learning_sheet, tg_state_sheet):
                 learning_sheet.append_row([clean_content, ""])
                 new_rules_count += 1
         if max_update_id > last_offset:
-            tg_state_sheet.update("B2", [[str(max_update_id)]])
+            tg_state_sheet.update(range_name="B2", values=[[str(max_update_id)]])
         if new_rules_count > 0 or new_examples_count > 0:
             confirm_msg = f"🔐 تم التحقق من كلمة السر وتحديث ذاكرة الوكيل بنجاح:\n• قواعد جديدة مضافة: {new_rules_count}\n• نماذج صياغة مضافة: {new_examples_count}\nسيتم تطبيقها فوراً في تحليل هذه الدورة."
             print(confirm_msg)
             send_telegram_message(confirm_msg)
     except Exception as e:
         print(f"ملاحظة أثناء قراءة تحديثات تيليجرام: {e}")
+    return force_weekly
 def build_dynamic_prompt(learning_sheet):
     records = learning_sheet.get_all_values()
     if len(records) <= 1:
         return BASE_SYSTEM_PROMPT
     
     recent_records = records[1:][-25:]
-    rules = []
-    examples = []
+    rules = list()
+    examples = list()
     
     for row in recent_records:
         if len(row) > 0 and row[0].strip():
@@ -223,8 +227,8 @@ def build_dynamic_prompt(learning_sheet):
 
 def fetch_new_articles(archive_sheet):
     existing_links = set(archive_sheet.col_values(1))
-    new_articles = []
-    rows_to_add = []
+    new_articles = list()
+    rows_to_add = list()
     now_str = NOW_UAE.strftime("%Y-%m-%d %H:%M")
     current_unix_time = time.time()
     old_years = ["2020", "2021", "2022", "2023", "2024", "2025"]
@@ -233,7 +237,8 @@ def fetch_new_articles(archive_sheet):
     for url in RSS_FEEDS:
         try:
             feed = feedparser.parse(url, agent=user_agent)
-            feed_source = feed.feed.get("title", url.split("/")[2])
+            domain_fallback = url.split("/")[2]
+            feed_source = feed.feed.get("title", domain_fallback)
             for entry in feed.entries[:12]:
                 link = entry.get("link", "")
                 title = entry.get("title", "")
@@ -259,7 +264,6 @@ def fetch_new_articles(archive_sheet):
             print(f"تعذر قراءة المصدر {url}: {e}")
             continue
     return new_articles[:20], rows_to_add[:20]
-
 def call_gemini_with_fallback(prompt, system_instruction, json_mode=True):
     client = genai.Client(api_key=os.environ["UAE_NEWS_AGEN"].strip())
     models_to_try = ["gemini-3.5-flash-lite", "gemini-3.5-flash"]
@@ -316,12 +320,14 @@ def compute_weekly_stats(titles_list):
             if any(kw in text_low for kw in kws):
                 sector_counts[sector] += 1
 
-    top_countries = sorted([(k, v) for k, v in country_counts.items() if v > 0], key=lambda x: x[1], reverse=True)[:3]
+    active_countries = [(k, v) for k, v in country_counts.items() if v > 0]
+    top_countries = sorted(active_countries, key=lambda pair: pair[1], reverse=True)[:3]
     top_countries_str = " | ".join([f"{k} ({v})" for k, v in top_countries]) if top_countries else "تغطية إقليمية متوازنة"
 
     total_sector_hits = sum(sector_counts.values()) or 1
-    sector_stats = []
-    for sec, count in sorted(sector_counts.items(), key=lambda x: x[1], reverse=True):
+    sector_stats = list()
+    sorted_sectors = sorted(sector_counts.items(), key=lambda pair: pair[1], reverse=True)
+    for sec, count in sorted_sectors:
         if count > 0:
             pct = round((count / total_sector_hits) * 100)
             sector_stats.append(f"{sec}: {pct}%")
@@ -339,13 +345,15 @@ def generate_weekly_synthesis(archive_sheet, learning_sheet, weekly_history_shee
     if len(records) <= 1:
         return None
     seven_days_ago = NOW_UAE - timedelta(days=7)
-    weekly_titles = []
+    weekly_titles = list()
     for row in records[1:]:
         if len(row) >= 3:
             try:
-                row_dt = datetime.strptime(row[2].strip(), "%Y-%m-%d %H:%M").replace(tzinfo=UAE_TZ)
+                date_str = row[2].strip()
+                title_str = row[1]
+                row_dt = datetime.strptime(date_str, "%Y-%m-%d %H:%M").replace(tzinfo=UAE_TZ)
                 if row_dt >= seven_days_ago:
-                    weekly_titles.append(f"- [{row[2]}] {row[1]}")
+                    weekly_titles.append(f"- [{date_str}] {title_str}")
             except ValueError:
                 continue
     if len(weekly_titles) < 3:
@@ -361,7 +369,7 @@ def generate_weekly_synthesis(archive_sheet, learning_sheet, weekly_history_shee
             last_week_context = f"تاريخ التقرير السابق ({last_row[0]}):\n{last_row[2]}"
 
     learning_records = learning_sheet.get_all_values()
-    weekly_rules = []
+    weekly_rules = list()
     if len(learning_records) > 1:
         for row in learning_records[1:][-25:]:
             if len(row) > 0 and row[0].strip():
@@ -444,23 +452,22 @@ def deliver_report(subject, news_list):
     send_email(subject, news_list)
     for item in news_list:
         send_telegram_message(item)
-
 def main():
     print(f"بدء التشغيل - توقيت الإمارات: {NOW_UAE.strftime('%Y-%m-%d %H:%M')}")
     archive_sheet, pending_sheet, learning_sheet, tg_state_sheet, weekly_history_sheet = connect_google_sheets()
     
-    sync_telegram_feedback(learning_sheet, tg_state_sheet)
+    force_weekly = sync_telegram_feedback(learning_sheet, tg_state_sheet)
     
     dynamic_prompt = build_dynamic_prompt(learning_sheet)
     articles, rows_to_add = fetch_new_articles(archive_sheet)
-    urgent_items = []
-    routine_items = []
+    urgent_items = list()
+    routine_items = list()
     if articles:
         print(f"تم رصد {len(articles)} خبر مباشر حديث. جاري التحليل...")
         prompt = "حلل الأخبار التالية المستخرجة مباشرة من الصحف الرسمية خلال آخر 24 ساعة وصنفها بدقة إلى عاجل جداً (urgent_news) أو عادي/متوسط (routine_news) وفق القوالب المعتمدة:\n\n" + "\n\n===\n\n".join(articles)
         result = call_gemini_with_fallback(prompt, dynamic_prompt, json_mode=True)
-        urgent_items = result.get("urgent_news", [])
-        routine_items = result.get("routine_news", [])
+        urgent_items = result.get("urgent_news", list())
+        routine_items = result.get("routine_news", list())
         if rows_to_add:
             archive_sheet.append_rows(rows_to_add)
     else:
@@ -494,14 +501,19 @@ def main():
         else:
             print("حان موعد النشرة الدورية ولكن لا توجد أخبار متراكمة.")
             
-    if CURRENT_WEEKDAY == 4 and CURRENT_HOUR == 11:
-        weekly_report = generate_weekly_synthesis(archive_sheet, learning_sheet, weekly_history_sheet)
-        if weekly_report:
-            deliver_report(
-                subject=f"📊 المذكرة التحليلية الأسبوعية الشاملة | الجنوب الأفريقي ({NOW_UAE.strftime('%Y-%m-%d')})",
-                news_list=[weekly_report]
-            )
-            print("تم إرسال المذكرة التحليلية الأسبوعية بنجاح!")
+    is_friday_11am = (CURRENT_WEEKDAY == 4 and CURRENT_HOUR == 11)
+    if is_friday_11am or force_weekly:
+        today_str = NOW_UAE.strftime("%Y-%m-%d")
+        history_dates = [r[0] for r in weekly_history_sheet.get_all_values()[1:] if len(r) > 0]
+        if force_weekly or (today_str not in history_dates):
+            print("جاري إعداد وإصدار المذكرة التحليلية الأسبوعية الشاملة...")
+            weekly_report = generate_weekly_synthesis(archive_sheet, learning_sheet, weekly_history_sheet)
+            if weekly_report:
+                deliver_report(
+                    subject=f"📊 المذكرة التحليلية الأسبوعية الشاملة | الجنوب الأفريقي ({today_str})",
+                    news_list=[weekly_report]
+                )
+                print("تم إرسال المذكرة التحليلية الأسبوعية بنجاح!")
 
 if __name__ == "__main__":
     main()
